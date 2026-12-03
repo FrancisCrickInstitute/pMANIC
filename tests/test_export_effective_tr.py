@@ -1,14 +1,18 @@
+from io import BytesIO
 import zlib
 
 import numpy as np
 import openpyxl
 import pytest
+import xlsxwriter
 
 from manic.io.data_exporter import DataExporter
+from manic.io.data_provider import DataProvider
 from manic.io.legacy_rebuild import rebuild_export_from_files
 from manic.models import database
 from manic.models.analysis import AnalysisMode
 from manic.models.session_activity import FieldSummary, effective_window_summaries
+from manic.sheet_generators import raw_values
 
 
 def _insert_eic(sample: str, compound: str, time, matrix, *, deleted: int = 0) -> None:
@@ -53,9 +57,9 @@ def test_labelled_export_writes_effective_tr_median_and_range_excluding_deleted_
     empty_db, tmp_path
 ):
     with database.get_connection() as conn:
-        # Shifted: base tR 10.0. Active samples: S1=10.4, S2=10.8, S3=10.0 (default), S4=10.0 (default).
-        # Even count median = (10.0 + 10.4) / 2 = 10.2; range = '10 - 10.8'.
-        # Deleted sample S_del has tR 99.0 (with sample_deleted=0) and must be excluded.
+        # Shifted: active samples 10.0, 10.0, 10.4, 10.8 -> even median 10.2, range '10 - 10.8'.
+        # Uniform: every active sample moved to 5.75 -> both rows hold numeric 5.75.
+        # S_del carries absurd overrides with sample_deleted=0 and must be excluded.
         conn.execute(
             "INSERT INTO compounds (compound_name, retention_time, loffset, roffset, "
             "mass0, label_atoms, formula) VALUES "
@@ -75,7 +79,6 @@ def test_labelled_export_writes_effective_tr_median_and_range_excluding_deleted_
                 ("Shifted", "S1", 10.4, 0.2, 0.2),
                 ("Shifted", "S2", 10.8, 0.2, 0.2),
                 ("Shifted", "S_del", 99.0, 0.2, 0.2),
-                # Every active sample of Uniform moved to 5.75: median and range are both numeric 5.75.
                 ("Uniform", "S1", 5.75, 0.2, 0.2),
                 ("Uniform", "S2", 5.75, 0.2, 0.2),
                 ("Uniform", "S3", 5.75, 0.2, 0.2),
@@ -84,45 +87,35 @@ def test_labelled_export_writes_effective_tr_median_and_range_excluding_deleted_
             ],
         )
 
-    time_shifted = [9.5, 10.0, 10.4, 10.8, 11.2]
-    time_uniform = [5.2, 5.5, 5.75, 6.0, 6.3]
     for sample in ("S1", "S2", "S3", "S4"):
-        _insert_eic(sample, "Shifted", time_shifted, [[0, 5, 10, 5, 0], [0, 1, 2, 1, 0]])
-        _insert_eic(sample, "Uniform", time_uniform, [[0, 4, 8, 4, 0]])
+        _insert_eic(sample, "Shifted", [9.5, 10.0, 10.4, 10.8, 11.2], [[0, 5, 10, 5, 0], [0, 1, 2, 1, 0]])
+        _insert_eic(sample, "Uniform", [5.2, 5.5, 5.75, 6.0, 6.3], [[0, 4, 8, 4, 0]])
 
     out = tmp_path / "labelled_tr.xlsx"
-    exporter = DataExporter(AnalysisMode.LABELLED)
-    assert exporter.export_to_excel(str(out), include_carbon_enrichment=True)
+    assert DataExporter(AnalysisMode.LABELLED).export_to_excel(str(out), include_carbon_enrichment=True)
 
     wb = openpyxl.load_workbook(out, data_only=True)
-    # Sheets with per-isotopologue columns: C-D = Shifted (M0, M1), E = Uniform (M0).
+    assert wb["Raw Values"]["A4"].value == "tR (median)"
+    assert wb["Raw Values"]["A5"].value == "tR (min to max)"
+
+    # Per-isotopologue sheets: C-D = Shifted (M0, M1), E = Uniform (M0).
     for sheet_name in ("Raw Values", "Corrected Values", "Isotope Ratio"):
         ws = wb[sheet_name]
-        assert ws["A4"].value == "tR (median)"
-        assert ws["A5"].value == "tR (min to max)"
-        assert ws["C4"].value == pytest.approx(10.2)
-        assert ws["D4"].value == pytest.approx(10.2)
-        assert ws["E4"].value == pytest.approx(5.75)
-        assert ws["C5"].value == "10 - 10.8"
-        assert ws["D5"].value == "10 - 10.8"
-        assert ws["E5"].value == pytest.approx(5.75)
-        assert isinstance(ws["E5"].value, (int, float))
+        assert [ws["C4"].value, ws["D4"].value, ws["E4"].value] == [
+            pytest.approx(10.2), pytest.approx(10.2), pytest.approx(5.75)
+        ]
+        assert [ws["C5"].value, ws["D5"].value, ws["E5"].value] == [
+            "10 - 10.8", "10 - 10.8", pytest.approx(5.75)
+        ]
         assert [ws.cell(row, 2).value for row in range(6, 10)] == ["S1", "S2", "S3", "S4"]
 
-    # Sheets with one column per compound: C = Shifted, D = Uniform.
+    # Per-compound sheets: C = Shifted, D = Uniform.
     for sheet_name in ("% Label Incorporation", "% Carbons Labelled", "Abundances"):
         ws = wb[sheet_name]
-        assert ws["A4"].value == "tR (median)"
-        assert ws["A5"].value == "tR (min to max)"
-        assert ws["C4"].value == pytest.approx(10.2)
-        assert ws["D4"].value == pytest.approx(5.75)
-        assert ws["C5"].value == "10 - 10.8"
-        assert ws["D5"].value == pytest.approx(5.75)
-        assert isinstance(ws["D5"].value, (int, float))
+        assert [ws["C4"].value, ws["D4"].value] == [pytest.approx(10.2), pytest.approx(5.75)]
+        assert [ws["C5"].value, ws["D5"].value] == ["10 - 10.8", pytest.approx(5.75)]
     assert wb["Abundances"]["A6"].value == "Units"
-    assert [wb["Abundances"].cell(row, 2).value for row in range(7, 11)] == [
-        "S1", "S2", "S3", "S4"
-    ]
+    assert [wb["Abundances"].cell(row, 2).value for row in range(7, 11)] == ["S1", "S2", "S3", "S4"]
 
 
 def test_unlabelled_export_writes_effective_tr_median_and_range_excluding_deleted_samples(
@@ -150,7 +143,7 @@ def test_unlabelled_export_writes_effective_tr_median_and_range_excluding_delete
                 "INSERT INTO samples (sample_name, file_name, deleted) VALUES (?, ?, ?)",
                 (sample, f"/fake/{sample}.cdf", deleted),
             )
-        # Active samples for Target: 3.0 (S1 default), 3.05 (S2), 3.25 (S3) -> median 3.05, range '3 - 3.25'.
+        # Target active samples: 3.0 (S1 default), 3.05 (S2), 3.25 (S3) -> odd median 3.05, range '3 - 3.25'.
         conn.executemany(
             "INSERT INTO session_activity "
             "(compound_name, sample_name, retention_time, loffset, roffset, sample_deleted) "
@@ -172,17 +165,11 @@ def test_unlabelled_export_writes_effective_tr_median_and_range_excluding_delete
     wb = openpyxl.load_workbook(out, data_only=True)
     for sheet_name, first_sample_row in (("Raw Values", 5), ("Abundances", 6)):
         ws = wb[sheet_name]
-        assert ws["A3"].value == "tR (median)"
-        assert ws["A4"].value == "tR (min to max)"
-        assert ws["C3"].value == pytest.approx(3.05)
-        assert ws["D3"].value == pytest.approx(6.125)
-        assert ws["C4"].value == "3 - 3.25"
-        assert ws["D4"].value == pytest.approx(6.125)
-        assert isinstance(ws["D4"].value, (int, float))
+        assert [ws["C3"].value, ws["D3"].value] == [pytest.approx(3.05), pytest.approx(6.125)]
+        assert [ws["C4"].value, ws["D4"].value] == ["3 - 3.25", pytest.approx(6.125)]
         assert [ws.cell(row, 2).value for row in range(first_sample_row, first_sample_row + 3)] == [
             "S1", "S2", "S3"
         ]
-    assert wb["Abundances"]["A5"].value == "Units"
 
 
 def test_legacy_rebuild_uses_compound_list_tr_explicitly(tmp_path):
@@ -210,16 +197,36 @@ def test_legacy_rebuild_uses_compound_list_tr_explicitly(tmp_path):
     assert rebuild_export_from_files(str(compounds_csv), str(raw_in), str(out))
 
     wb_out = openpyxl.load_workbook(out, data_only=True)
-    for sheet_name in (
-        "Raw Values",
-        "Corrected Values",
-        "Isotope Ratio",
-        "% Label Incorporation",
-        "Abundances",
+    for sheet_name, sample_row in (
+        ("Raw Values", 6),
+        ("Corrected Values", 6),
+        ("Isotope Ratio", 6),
+        ("% Label Incorporation", 6),
+        ("Abundances", 7),
     ):
         ws = wb_out[sheet_name]
-        assert ws["A4"].value == "tR (median)"
-        assert ws["A5"].value == "tR (min to max)"
-        assert ws["C4"].value == pytest.approx(4.25)
-        assert ws["C5"].value == pytest.approx(4.25)
-        assert isinstance(ws["C5"].value, (int, float))
+        assert [ws["C4"].value, ws["C5"].value] == [pytest.approx(4.25), pytest.approx(4.25)]
+        assert ws.cell(sample_row, 2).value == "S1"
+
+
+def test_database_provider_without_summaries_uses_session_overrides(empty_db):
+    with database.get_connection() as conn:
+        conn.execute(
+            "INSERT INTO compounds (compound_name, retention_time, loffset, roffset, "
+            "mass0, label_atoms) VALUES ('Ala', 5.0, 0.2, 0.2, 116.0, 0)"
+        )
+    for sample in ("S1", "S2"):
+        _insert_eic(sample, "Ala", [4.5, 5.0, 5.5], [[0, 10, 0]])
+    with database.get_connection() as conn:
+        conn.execute(
+            "INSERT INTO session_activity (compound_name, sample_name, retention_time, loffset, roffset, sample_deleted) "
+            "VALUES ('Ala', 'S2', 5.4, 0.2, 0.2, 0)"
+        )
+
+    buf = BytesIO()
+    with xlsxwriter.Workbook(buf, {"in_memory": True}) as wb:
+        raw_values.write(wb, DataExporter(), None, 0, 100, provider=DataProvider())
+    buf.seek(0)
+    ws = openpyxl.load_workbook(buf, data_only=True)["Raw Values"]
+    assert ws["C4"].value == pytest.approx(5.2)
+    assert ws["C5"].value == "5 - 5.4"

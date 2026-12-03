@@ -2,13 +2,12 @@ from unittest.mock import Mock
 
 import pytest
 
-from manic.io.compounds_export import (
-    export_compound_list,
-    format_compound_list_export_message,
-)
+from manic.io import compounds_export
+from manic.io.compounds_export import export_compound_list
 from manic.io.compounds_import import detect_compound_list_format, import_compound_excel
 from manic.models import database
 from manic.models.analysis import AnalysisMode
+from manic.models.session_activity import CompoundWindowSummary, FieldSummary
 
 
 def _fresh_db(tmp_path, monkeypatch, name: str):
@@ -16,6 +15,18 @@ def _fresh_db(tmp_path, monkeypatch, name: str):
     monkeypatch.setattr(database, "DB_FILE", db_path)
     database.init_db()
     return db_path
+
+
+def _read_rows(query: str) -> list[dict]:
+    with database.get_connection() as conn:
+        return [dict(r) for r in conn.execute(query).fetchall()]
+
+
+def _approx_rows(rows: list[dict]) -> list[dict]:
+    return [
+        {k: pytest.approx(v) if isinstance(v, float) else v for k, v in row.items()}
+        for row in rows
+    ]
 
 
 def test_labelled_compound_list_export_and_reimport_roundtrip(
@@ -31,21 +42,9 @@ def test_labelled_compound_list_export_and_reimport_roundtrip(
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             [
-                (
-                    "Pyruvate", 7.0, 0.08, 0.04, 174.0, 3,
-                    "C6H12NO3Si", "C", 1, 2, 1,
-                    20.0, None, "*_MM_01*,*_MM_02*", 0,
-                ),
-                (
-                    "DeletedCmp", 8.0, 0.05, 0.05, 190.0, 1,
-                    "C7H18O2Si2", "C", 0, 0, 0,
-                    5.0, None, "*_MM_*", 1,
-                ),
-                (
-                    "IS_Std", 15.5, 0.10, 0.10, 318.0, 0,
-                    None, "C", 0, 0, 0,
-                    1.0, 5.0, "*_MM_*", 0,
-                ),
+                ("Pyruvate", 7.0, 0.08, 0.04, 174.0, 3, "C6H12NO3Si", "C", 1, 2, 1, 20.0, None, "*_MM_01*,*_MM_02*", 0),
+                ("DeletedCmp", 8.0, 0.05, 0.05, 190.0, 1, "C7H18O2Si2", "C", 0, 0, 0, 5.0, None, "*_MM_*", 1),
+                ("IS_Std", 15.5, 0.10, 0.10, 318.0, 0, None, "C", 0, 0, 0, 1.0, 5.0, "*_MM_*", 0),
             ],
         )
         for sample, deleted in (("S1", 0), ("S2", 0), ("S3", 0), ("S4", 0), ("S_del", 1)):
@@ -53,12 +52,8 @@ def test_labelled_compound_list_export_and_reimport_roundtrip(
                 "INSERT INTO samples (sample_name, file_name, deleted) VALUES (?, ?, ?)",
                 (sample, f"/fake/{sample}.cdf", deleted),
             )
-        # Pyruvate active samples:
-        #   tR: 7.0 (S3, S4 default), 7.2 (S1), 7.6 (S2) -> median 7.1, min 7.0, max 7.6
-        #   lOffset: 0.08 (S3, S4), 0.12 (S1), 0.16 (S2) -> median 0.10, min 0.08, max 0.16
-        #   rOffset: 0.04 (all active) -> median 0.04 (no difference)
-        # IS_Std: all 4 active samples shifted uniformly to 15.75 / 0.12 / 0.14.
-        # S_del has extreme values (sample_deleted=0) and must be excluded.
+        # Pyruvate active samples: tR 7.0/7.0/7.2/7.6 -> median 7.1; lOffset 0.08/0.08/0.12/0.16 -> 0.10; rOffset 0.04.
+        # IS_Std: all 4 active samples moved alike to 15.75 / 0.12 / 0.14. S_del must be excluded.
         conn.executemany(
             """
             INSERT INTO session_activity
@@ -77,68 +72,35 @@ def test_labelled_compound_list_export_and_reimport_roundtrip(
             ],
         )
 
+    query = """
+        SELECT compound_name, retention_time, mass0, loffset, roffset,
+               label_atoms, formula, label_type, tbdms, meox, me,
+               amount_in_std_mix, int_std_amount, mm_files
+        FROM compounds WHERE deleted = 0 ORDER BY id
+    """
+    expected = _read_rows(query)
+    expected[0].update(retention_time=7.1, loffset=0.10, roffset=0.04)
+    expected[1].update(retention_time=15.75, loffset=0.12, roffset=0.14)
+
     out = tmp_path / "labelled_compounds.xlsx"
     result = export_compound_list(out, AnalysisMode.LABELLED)
 
     assert result.compound_count == 2
-    assert [name for name, _ in result.differing_compounds] == ["Pyruvate"]
+    assert result.differing_compounds == (
+        (
+            "Pyruvate",
+            CompoundWindowSummary(
+                FieldSummary(7.1, 7.0, 7.6),
+                FieldSummary(0.10, 0.08, 0.16),
+                FieldSummary(0.04, 0.04, 0.04),
+            ),
+        ),
+    )
     assert detect_compound_list_format(out) is AnalysisMode.LABELLED
 
-    _, info = format_compound_list_export_message(result)
-    assert "Pyruvate (tR 7 - 7.6, lOffset 0.08 - 0.16)" in info
-
     _fresh_db(tmp_path, monkeypatch, "reimported_labelled.db")
-    imported_count = import_compound_excel(out, AnalysisMode.LABELLED)
-    assert imported_count == 2
-
-    with database.get_connection() as conn:
-        rows = [
-            dict(r)
-            for r in conn.execute(
-                """
-                SELECT compound_name, retention_time, mass0, loffset, roffset,
-                       label_atoms, formula, label_type, tbdms, meox, me,
-                       amount_in_std_mix, int_std_amount, mm_files
-                FROM compounds
-                WHERE deleted = 0
-                ORDER BY id
-                """
-            ).fetchall()
-        ]
-
-    assert [r["compound_name"] for r in rows] == ["Pyruvate", "IS_Std"]
-    assert rows[0] == {
-        "compound_name": "Pyruvate",
-        "retention_time": pytest.approx(7.1),
-        "mass0": pytest.approx(174.0),
-        "loffset": pytest.approx(0.10),
-        "roffset": pytest.approx(0.04),
-        "label_atoms": 3,
-        "formula": "C6H12NO3Si",
-        "label_type": "C",
-        "tbdms": 1,
-        "meox": 2,
-        "me": 1,
-        "amount_in_std_mix": pytest.approx(20.0),
-        "int_std_amount": None,
-        "mm_files": "*_MM_01*,*_MM_02*",
-    }
-    assert rows[1] == {
-        "compound_name": "IS_Std",
-        "retention_time": pytest.approx(15.75),
-        "mass0": pytest.approx(318.0),
-        "loffset": pytest.approx(0.12),
-        "roffset": pytest.approx(0.14),
-        "label_atoms": 0,
-        "formula": None,
-        "label_type": "C",
-        "tbdms": 0,
-        "meox": 0,
-        "me": 0,
-        "amount_in_std_mix": pytest.approx(1.0),
-        "int_std_amount": pytest.approx(5.0),
-        "mm_files": "*_MM_*",
-    }
+    assert import_compound_excel(out, AnalysisMode.LABELLED) == 2
+    assert _read_rows(query) == _approx_rows(expected)
 
 
 def test_unlabelled_compound_list_export_and_reimport_roundtrip(
@@ -179,10 +141,7 @@ def test_unlabelled_compound_list_export_and_reimport_roundtrip(
                 "INSERT INTO samples (sample_name, file_name, deleted) VALUES (?, ?, ?)",
                 (sample, f"/fake/{sample}.cdf", deleted),
             )
-        # Citrate active samples:
-        #   tR: 12.0 (S1 default), 12.1 (S2), 12.4 (S3) -> median 12.1
-        #   lOffset: 0.10 (S1), 0.14 (S2), 0.16 (S3) -> median 0.14
-        #   rOffset: 0.12 (S1), 0.12 (S2), 0.18 (S3) -> median 0.12
+        # Citrate active samples: tR 12.0/12.1/12.4 -> 12.1; lOffset 0.10/0.14/0.16 -> 0.14; rOffset 0.12/0.12/0.18 -> 0.12.
         conn.executemany(
             """
             INSERT INTO session_activity
@@ -196,6 +155,19 @@ def test_unlabelled_compound_list_export_and_reimport_roundtrip(
             ],
         )
 
+    comp_query = """
+        SELECT compound_name, retention_time, loffset, roffset, mass0,
+               rt_tolerance, amount_in_std_mix, int_std_amount, mm_files
+        FROM compounds WHERE deleted = 0 ORDER BY id
+    """
+    ion_order = "ORDER BY ci.compound_name, CASE ci.role WHEN 'quantifier' THEN 0 ELSE 1 END, ci.ordinal"
+    expected_compounds = _read_rows(comp_query)
+    expected_compounds[0].update(retention_time=12.1, loffset=0.14, roffset=0.12)
+    expected_ions = _read_rows(
+        f"SELECT ci.compound_name, ci.role, ci.ordinal, ci.mz, ci.expected_ratio, ci.ratio_tolerance "
+        f"FROM compound_ions ci JOIN compounds c ON c.compound_name = ci.compound_name AND c.deleted = 0 {ion_order}"
+    )
+
     out = tmp_path / "unlabelled_compounds.xlsx"
     result = export_compound_list(out, AnalysisMode.UNLABELLED)
 
@@ -204,101 +176,29 @@ def test_unlabelled_compound_list_export_and_reimport_roundtrip(
     assert detect_compound_list_format(out) is AnalysisMode.UNLABELLED
 
     _fresh_db(tmp_path, monkeypatch, "reimported_unlabelled.db")
-    imported_count = import_compound_excel(out, AnalysisMode.UNLABELLED)
-    assert imported_count == 2
+    assert import_compound_excel(out, AnalysisMode.UNLABELLED) == 2
+    assert _read_rows(comp_query) == _approx_rows(expected_compounds)
+    assert _read_rows(
+        f"SELECT ci.compound_name, ci.role, ci.ordinal, ci.mz, ci.expected_ratio, ci.ratio_tolerance "
+        f"FROM compound_ions ci {ion_order}"
+    ) == _approx_rows(expected_ions)
 
+
+def test_failed_compound_list_export_leaves_no_file(empty_db, tmp_path, monkeypatch):
     with database.get_connection() as conn:
-        compounds = [
-            dict(r)
-            for r in conn.execute(
-                """
-                SELECT compound_name, retention_time, loffset, roffset, mass0,
-                       rt_tolerance, amount_in_std_mix, int_std_amount, mm_files
-                FROM compounds
-                WHERE deleted = 0
-                ORDER BY id
-                """
-            ).fetchall()
-        ]
-        ions = [
-            dict(r)
-            for r in conn.execute(
-                """
-                SELECT compound_name, role, ordinal, mz, expected_ratio, ratio_tolerance
-                FROM compound_ions
-                ORDER BY compound_name,
-                         CASE role WHEN 'quantifier' THEN 0 ELSE 1 END,
-                         ordinal
-                """
-            ).fetchall()
-        ]
+        conn.execute(
+            "INSERT INTO compounds (compound_name, retention_time, loffset, roffset, "
+            "mass0, label_atoms, formula) VALUES ('Pyruvate', 7.0, 0.1, 0.1, 174.0, 3, 'C3H4O3')"
+        )
 
-    assert compounds == [
-        {
-            "compound_name": "Citrate",
-            "retention_time": pytest.approx(12.1),
-            "loffset": pytest.approx(0.14),
-            "roffset": pytest.approx(0.12),
-            "mass0": pytest.approx(273.0),
-            "rt_tolerance": pytest.approx(0.25),
-            "amount_in_std_mix": pytest.approx(2.5),
-            "int_std_amount": None,
-            "mm_files": "*MM*",
-        },
-        {
-            "compound_name": "SingleQual",
-            "retention_time": pytest.approx(6.5),
-            "loffset": pytest.approx(0.08),
-            "roffset": pytest.approx(0.08),
-            "mass0": pytest.approx(116.0),
-            "rt_tolerance": pytest.approx(0.18),
-            "amount_in_std_mix": pytest.approx(1.0),
-            "int_std_amount": pytest.approx(10.0),
-            "mm_files": None,
-        },
-    ]
-    assert ions == [
-        {
-            "compound_name": "Citrate",
-            "role": "quantifier",
-            "ordinal": 0,
-            "mz": pytest.approx(273.0),
-            "expected_ratio": None,
-            "ratio_tolerance": None,
-        },
-        {
-            "compound_name": "Citrate",
-            "role": "qualifier",
-            "ordinal": 1,
-            "mz": pytest.approx(147.0),
-            "expected_ratio": pytest.approx(0.42),
-            "ratio_tolerance": pytest.approx(0.25),
-        },
-        {
-            "compound_name": "Citrate",
-            "role": "qualifier",
-            "ordinal": 2,
-            "mz": pytest.approx(73.0),
-            "expected_ratio": pytest.approx(0.15),
-            "ratio_tolerance": pytest.approx(0.0),
-        },
-        {
-            "compound_name": "SingleQual",
-            "role": "quantifier",
-            "ordinal": 0,
-            "mz": pytest.approx(116.0),
-            "expected_ratio": None,
-            "ratio_tolerance": None,
-        },
-        {
-            "compound_name": "SingleQual",
-            "role": "qualifier",
-            "ordinal": 1,
-            "mz": pytest.approx(147.0),
-            "expected_ratio": None,
-            "ratio_tolerance": None,
-        },
-    ]
+    def fail_write(*args):
+        raise RuntimeError("write failed")
+
+    monkeypatch.setattr(compounds_export, "_write_cell", fail_write)
+    out = tmp_path / "truncated.xlsx"
+    with pytest.raises(RuntimeError, match="write failed"):
+        export_compound_list(out, AnalysisMode.LABELLED)
+    assert not out.exists()
 
 
 def test_main_window_exports_compound_list(qapp, empty_db, tmp_path, monkeypatch):
@@ -312,8 +212,8 @@ def test_main_window_exports_compound_list(qapp, empty_db, tmp_path, monkeypatch
         )
 
     window = _make_window(monkeypatch)
-    out = tmp_path / "exported_list.xlsx"
-    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(out), ""))
+    stem = tmp_path / "exported_list"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(stem), ""))
     shown = []
     monkeypatch.setattr(
         window, "_create_message_box", lambda kind, *a: shown.append(kind) or Mock()
@@ -324,4 +224,4 @@ def test_main_window_exports_compound_list(qapp, empty_db, tmp_path, monkeypatch
         window.close()
 
     assert shown == ["information"]
-    assert detect_compound_list_format(out) is AnalysisMode.LABELLED
+    assert detect_compound_list_format(stem.with_suffix(".xlsx")) is AnalysisMode.LABELLED

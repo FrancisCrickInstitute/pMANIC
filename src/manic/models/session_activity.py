@@ -51,7 +51,7 @@ def format_window_value(value: float) -> str:
 
 
 def format_range(summary: FieldSummary) -> str:
-    return f"{format_window_value(summary.minimum)}-{format_window_value(summary.maximum)}"
+    return f"{format_window_value(summary.minimum)} - {format_window_value(summary.maximum)}"
 
 
 def effective_window_summaries() -> dict[str, CompoundWindowSummary]:

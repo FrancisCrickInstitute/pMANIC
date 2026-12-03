@@ -85,7 +85,7 @@ def test_labelled_compound_list_export_and_reimport_roundtrip(
     assert detect_compound_list_format(out) is AnalysisMode.LABELLED
 
     _, info = format_compound_list_export_message(result)
-    assert "Pyruvate (tR 7-7.6, lOffset 0.08-0.16)" in info
+    assert "Pyruvate (tR 7 - 7.6, lOffset 0.08 - 0.16)" in info
 
     _fresh_db(tmp_path, monkeypatch, "reimported_labelled.db")
     imported_count = import_compound_excel(out, AnalysisMode.LABELLED)

@@ -54,7 +54,7 @@ def test_labelled_export_writes_effective_tr_median_and_range_excluding_deleted_
 ):
     with database.get_connection() as conn:
         # Shifted: base tR 10.0. Active samples: S1=10.4, S2=10.8, S3=10.0 (default), S4=10.0 (default).
-        # Even count median = (10.0 + 10.4) / 2 = 10.2; range = '10-10.8'.
+        # Even count median = (10.0 + 10.4) / 2 = 10.2; range = '10 - 10.8'.
         # Deleted sample S_del has tR 99.0 (with sample_deleted=0) and must be excluded.
         conn.execute(
             "INSERT INTO compounds (compound_name, retention_time, loffset, roffset, "
@@ -103,8 +103,8 @@ def test_labelled_export_writes_effective_tr_median_and_range_excluding_deleted_
         assert ws["C4"].value == pytest.approx(10.2)
         assert ws["D4"].value == pytest.approx(10.2)
         assert ws["E4"].value == pytest.approx(5.75)
-        assert ws["C5"].value == "10-10.8"
-        assert ws["D5"].value == "10-10.8"
+        assert ws["C5"].value == "10 - 10.8"
+        assert ws["D5"].value == "10 - 10.8"
         assert ws["E5"].value == pytest.approx(5.75)
         assert isinstance(ws["E5"].value, (int, float))
         assert [ws.cell(row, 2).value for row in range(6, 10)] == ["S1", "S2", "S3", "S4"]
@@ -116,7 +116,7 @@ def test_labelled_export_writes_effective_tr_median_and_range_excluding_deleted_
         assert ws["A5"].value == "tR (min to max)"
         assert ws["C4"].value == pytest.approx(10.2)
         assert ws["D4"].value == pytest.approx(5.75)
-        assert ws["C5"].value == "10-10.8"
+        assert ws["C5"].value == "10 - 10.8"
         assert ws["D5"].value == pytest.approx(5.75)
         assert isinstance(ws["D5"].value, (int, float))
     assert wb["Abundances"]["A6"].value == "Units"
@@ -150,7 +150,7 @@ def test_unlabelled_export_writes_effective_tr_median_and_range_excluding_delete
                 "INSERT INTO samples (sample_name, file_name, deleted) VALUES (?, ?, ?)",
                 (sample, f"/fake/{sample}.cdf", deleted),
             )
-        # Active samples for Target: 3.0 (S1 default), 3.05 (S2), 3.25 (S3) -> median 3.05, range '3-3.25'.
+        # Active samples for Target: 3.0 (S1 default), 3.05 (S2), 3.25 (S3) -> median 3.05, range '3 - 3.25'.
         conn.executemany(
             "INSERT INTO session_activity "
             "(compound_name, sample_name, retention_time, loffset, roffset, sample_deleted) "
@@ -176,7 +176,7 @@ def test_unlabelled_export_writes_effective_tr_median_and_range_excluding_delete
         assert ws["A4"].value == "tR (min to max)"
         assert ws["C3"].value == pytest.approx(3.05)
         assert ws["D3"].value == pytest.approx(6.125)
-        assert ws["C4"].value == "3-3.25"
+        assert ws["C4"].value == "3 - 3.25"
         assert ws["D4"].value == pytest.approx(6.125)
         assert isinstance(ws["D4"].value, (int, float))
         assert [ws.cell(row, 2).value for row in range(first_sample_row, first_sample_row + 3)] == [
@@ -200,7 +200,7 @@ def test_legacy_rebuild_uses_compound_list_tr_explicitly(tmp_path):
         ["Mass", None, 116.0, 116.0],
         ["Isotope", None, 0, 1],
         ["tR (median)", None, 4.3, 4.3],
-        ["tR (min to max)", None, "4.2-4.4", "4.2-4.4"],
+        ["tR (min to max)", None, "4.2 - 4.4", "4.2 - 4.4"],
         [None, "S1", 100.0, 10.0],
     ):
         ws_in.append(row)

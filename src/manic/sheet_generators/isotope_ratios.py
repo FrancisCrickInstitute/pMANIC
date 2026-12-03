@@ -7,7 +7,7 @@ from manic.models.database import get_connection
 from manic.sheet_generators.formats import (
     baseline_off_header,
     peak_verdict_formats,
-    resolve_window_summaries,
+    resolve_tr_summaries,
     write_tr_rows,
 )
 from manic.validation.peak_verdict import PeakVerdict
@@ -15,17 +15,7 @@ from manic.validation.peak_verdict import PeakVerdict
 logger = logging.getLogger(__name__)
 
 
-def write(
-    workbook,
-    exporter,
-    progress_callback,
-    start_progress: int,
-    end_progress: int,
-    *,
-    provider=None,
-    validation_data=None,
-    window_summaries=None,
-) -> None:
+def write(workbook, exporter, progress_callback, start_progress: int, end_progress: int, *, provider=None, validation_data=None, tr_summaries=None) -> None:
     """
     Write the 'Isotope Ratio' sheet (normalized corrected values that sum to 1.0).
 
@@ -50,9 +40,7 @@ def write(
         compounds = provider.get_all_compounds()
         samples = provider.get_all_samples()
 
-    summaries = resolve_window_summaries(
-        compounds, provider=provider, window_summaries=window_summaries
-    )
+    tr_summaries = resolve_tr_summaries(compounds, provider, tr_summaries)
 
     # Build column structure
     baseline_by_name = {
@@ -101,7 +89,7 @@ def write(
     for col, isotope in enumerate(isotopes):
         worksheet.write(2, col + 2, isotope)
 
-    write_tr_rows(worksheet, 3, compound_names, summaries)
+    write_tr_rows(worksheet, 3, compound_names, tr_summaries)
 
     # Rows
     for sample_idx, sample_name in enumerate(samples):

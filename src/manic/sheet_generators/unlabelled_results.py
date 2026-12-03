@@ -7,7 +7,7 @@ from manic.processors.calibration import internal_standard_amount
 from manic.sheet_generators.formats import (
     baseline_off_header,
     peak_verdict_formats,
-    resolve_window_summaries,
+    resolve_tr_summaries,
     write_tr_rows,
 )
 from manic.validation.peak_verdict import PeakVerdict
@@ -37,8 +37,7 @@ def write(
     exporter,
     progress_callback: Callable[[int], None] | None = None,
     validation_data=None,
-    *,
-    window_summaries=None,
+    tr_summaries=None,
 ) -> None:
     provider = exporter._provider
     samples = provider.get_all_samples()
@@ -46,9 +45,7 @@ def write(
     compounds = [read_compound(row["compound_name"]) for row in compound_rows]
     compound_meta = {row["compound_name"]: row for row in compound_rows}
     bulk_data = provider.load_bulk_sample_data()
-    summaries = resolve_window_summaries(
-        compound_rows, provider=provider, window_summaries=window_summaries
-    )
+    tr_summaries = resolve_tr_summaries(compound_rows, provider, tr_summaries)
 
     _write_raw_values(
         workbook,
@@ -56,7 +53,7 @@ def write(
         compounds,
         bulk_data,
         validation_data,
-        window_summaries=summaries,
+        tr_summaries,
     )
     if progress_callback:
         progress_callback(30)
@@ -70,7 +67,7 @@ def write(
         compound_meta,
         bulk_data,
         validation_data,
-        window_summaries=summaries,
+        tr_summaries,
     )
     if progress_callback:
         progress_callback(60)
@@ -87,9 +84,7 @@ def write(
         progress_callback(100)
 
 
-def _write_q_column_headers(
-    worksheet, compounds, baseline_off_header_format, window_summaries
-) -> None:
+def _write_q_column_headers(worksheet, compounds, baseline_off_header_format, tr_summaries) -> None:
     worksheet.write(0, 0, "Compound Name")
     worksheet.write(0, 1, None)
     for col, compound in enumerate(compounds):
@@ -103,22 +98,14 @@ def _write_q_column_headers(
     for col, compound in enumerate(compounds):
         worksheet.write(1, col + 2, compound.analysis_channels[0].mz)
 
-    write_tr_rows(
-        worksheet,
-        2,
-        [compound.compound_name for compound in compounds],
-        window_summaries,
-    )
+    write_tr_rows(worksheet, 2, [compound.compound_name for compound in compounds], tr_summaries)
 
 
-def _write_raw_values(
-    workbook, samples, compounds, bulk_data, validation_data, *, window_summaries=None
-) -> None:
+def _write_raw_values(workbook, samples, compounds, bulk_data, validation_data, tr_summaries) -> None:
     worksheet = workbook.add_worksheet("Raw Values")
     verdict_formats = peak_verdict_formats(workbook)
     baseline_off_header_format = baseline_off_header(workbook)
-    summaries = resolve_window_summaries(compounds, window_summaries=window_summaries)
-    _write_q_column_headers(worksheet, compounds, baseline_off_header_format, summaries)
+    _write_q_column_headers(worksheet, compounds, baseline_off_header_format, tr_summaries)
 
     for sample_idx, sample_name in enumerate(samples):
         row = 4 + sample_idx
@@ -141,8 +128,7 @@ def _write_abundances(
     compound_meta,
     bulk_data,
     validation_data,
-    *,
-    window_summaries=None,
+    tr_summaries,
 ) -> None:
     worksheet = workbook.add_worksheet("Abundances")
     verdict_formats = peak_verdict_formats(workbook)
@@ -161,10 +147,7 @@ def _write_abundances(
     exporter.assumed_mrrf = assumed_mrrf
 
     is_std_selected = exporter.internal_standard_compound is not None
-    summaries = resolve_window_summaries(
-        compounds, provider=exporter._provider, window_summaries=window_summaries
-    )
-    _write_q_column_headers(worksheet, compounds, baseline_off_header_format, summaries)
+    _write_q_column_headers(worksheet, compounds, baseline_off_header_format, tr_summaries)
 
     worksheet.write(4, 0, "Units")
     worksheet.write(4, 1, None)

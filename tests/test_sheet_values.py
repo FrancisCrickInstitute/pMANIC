@@ -7,6 +7,7 @@ import pytest
 import xlsxwriter
 from openpyxl import load_workbook
 
+from manic.models.session_activity import FieldSummary
 from manic.io.data_exporter import DataExporter
 from manic.io.data_provider import DataProvider
 from manic.io.in_memory_provider import InMemoryDataProvider
@@ -271,7 +272,8 @@ def test_unlabelled_abundances_units_row_marks_assumed_mrrf_as_relative():
     output = BytesIO()
     workbook = xlsxwriter.Workbook(output, {"in_memory": True})
     unlabelled_results._write_abundances(
-        workbook, exporter, [], compounds, list(meta.values()), meta, {}, None
+        workbook, exporter, [], compounds, list(meta.values()), meta, {}, None,
+        {c.compound_name: FieldSummary.of([c.retention_time]) for c in compounds},
     )
     workbook.close()
     output.seek(0)

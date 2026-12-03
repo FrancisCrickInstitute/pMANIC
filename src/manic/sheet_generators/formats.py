@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Iterable, Mapping
+from typing import TYPE_CHECKING, Mapping
 
 from manic.models.session_activity import (
-    CompoundWindowSummary,
-    compound_window_summaries_from_rows,
-    format_tr_range_cell,
-    get_effective_compound_window_summaries,
+    FieldSummary,
+    effective_tr_summaries,
+    format_range,
 )
 from manic.validation.peak_verdict import PEAK_VERDICT_FILL, PeakVerdict
 
@@ -27,43 +26,32 @@ def peak_verdict_formats(workbook) -> dict[PeakVerdict, Format | None]:
     }
 
 
-def resolve_window_summaries(
-    compounds: Iterable[object],
-    *,
-    provider=None,
-    window_summaries: Mapping[str, CompoundWindowSummary] | None = None,
-) -> Mapping[str, CompoundWindowSummary]:
-    """Return effective window summaries, avoiding repeated queries when pre-fetched."""
-    if window_summaries is not None:
-        return window_summaries
+def resolve_tr_summaries(compounds, provider, tr_summaries) -> Mapping[str, FieldSummary]:
+    """Return the set-tR summary per compound for the two tR header rows."""
+    if tr_summaries is not None:
+        return tr_summaries
     if provider is None:
-        return get_effective_compound_window_summaries()
-    getter = getattr(provider, "get_compound_window_summaries", None)
-    if callable(getter):
-        result = getter()
-        if isinstance(result, dict):
-            return result
-    return compound_window_summaries_from_rows(compounds)
+        return effective_tr_summaries()
+    # A provider without the database (external-data rebuild) has no per-sample overrides.
+    return {
+        row["compound_name"]: FieldSummary.of([float(row["retention_time"] or 0)])
+        for row in compounds
+    }
 
 
-def write_tr_rows(
-    worksheet,
-    start_row: int,
-    compound_names: Iterable[str],
-    window_summaries: Mapping[str, CompoundWindowSummary],
-) -> None:
-    """Write the two set-tR header rows ('tR set (median)' and 'tR set (min to max)')."""
-    names = list(compound_names)
+def write_tr_rows(worksheet, start_row: int, compound_names, tr_summaries) -> None:
+    """Write the 'tR set (median)' and 'tR set (min to max)' header rows."""
+    summaries = [tr_summaries[name] for name in compound_names]
+    # One whole row at a time: the workbook is written in constant-memory mode.
     worksheet.write(start_row, 0, "tR set (median)")
     worksheet.write(start_row, 1, None)
-    for col, name in enumerate(names):
-        worksheet.write(start_row, col + 2, window_summaries[name].retention_time.median)
-
+    for col, summary in enumerate(summaries, start=2):
+        worksheet.write(start_row, col, summary.median)
     worksheet.write(start_row + 1, 0, "tR set (min to max)")
     worksheet.write(start_row + 1, 1, None)
-    for col, name in enumerate(names):
+    for col, summary in enumerate(summaries, start=2):
         worksheet.write(
             start_row + 1,
-            col + 2,
-            format_tr_range_cell(window_summaries[name].retention_time),
+            col,
+            format_range(summary) if summary.differs else summary.minimum,
         )

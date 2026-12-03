@@ -26,6 +26,7 @@ from manic.io.data_provider import DataProvider
 from manic.io.sample_reader import list_stale_samples
 from manic.models.analysis import AnalysisMode
 from manic.models.peak_review import get_peak_reviews
+from manic.models.session_activity import effective_tr_summaries
 from manic.validation.peak_verdict import PeakVerdict
 from manic.sheet_generators import (
     abundances as sheet_abundances,
@@ -319,10 +320,10 @@ class DataExporter:
                 f"Loaded data for {len(bulk_data)} samples in bulk ({data_load_time:.2f}s)"
             )
 
-            # Compute validation data and effective window summaries once per export
+            # Compute validation data for all samples/compounds
             samples = self._provider.get_all_samples()
             compounds = self._provider.get_all_compounds()
-            window_summaries = self._provider.get_compound_window_summaries()
+            tr_summaries = effective_tr_summaries()
             validation_data = _time_phase(
                 "validation",
                 lambda: self._compute_validation_data(samples, compounds),
@@ -348,7 +349,7 @@ class DataExporter:
                         self,
                         sheet_callback,
                         validation_data=validation_data,
-                        window_summaries=window_summaries,
+                        tr_summaries=tr_summaries,
                     ),
                 )
                 _time_phase("sheet_notes", lambda: sheet_notes.write(workbook, self))
@@ -375,9 +376,8 @@ class DataExporter:
                     sheet_callback,
                     0,
                     16,
-                    provider=self._provider,
                     validation_data=validation_data,
-                    window_summaries=window_summaries,
+                    tr_summaries=tr_summaries,
                 ),
             )
 
@@ -390,9 +390,8 @@ class DataExporter:
                     sheet_callback,
                     16,
                     32,
-                    provider=self._provider,
                     validation_data=validation_data,
-                    window_summaries=window_summaries,
+                    tr_summaries=tr_summaries,
                 ),
             )
 
@@ -405,9 +404,8 @@ class DataExporter:
                     sheet_callback,
                     32,
                     48,
-                    provider=self._provider,
                     validation_data=validation_data,
-                    window_summaries=window_summaries,
+                    tr_summaries=tr_summaries,
                 ),
             )
 
@@ -421,9 +419,8 @@ class DataExporter:
                         sheet_callback,
                         48,
                         64,
-                        provider=self._provider,
                         validation_data=validation_data,
-                        window_summaries=window_summaries,
+                        tr_summaries=tr_summaries,
                     ),
                 )
             except Exception as e:
@@ -443,7 +440,7 @@ class DataExporter:
                             80,
                             validation_data=validation_data,
                             provider=self._provider,
-                            window_summaries=window_summaries,
+                            tr_summaries=tr_summaries,
                         ),
                     )
                 except Exception as e:
@@ -460,9 +457,8 @@ class DataExporter:
                     sheet_callback,
                     abundance_start,
                     100,
-                    provider=self._provider,
                     validation_data=validation_data,
-                    window_summaries=window_summaries,
+                    tr_summaries=tr_summaries,
                 ),
             )
 

@@ -2,10 +2,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from manic.io.compounds_export import (
-    export_compound_list,
-    format_compound_list_export_message,
-)
+from manic.io.compounds_export import export_compound_list
 from manic.io.compounds_import import detect_compound_list_format, import_compound_excel
 from manic.models import database
 from manic.models.analysis import AnalysisMode
@@ -83,16 +80,6 @@ def test_labelled_compound_list_export_and_reimport_roundtrip(
     assert result.compound_count == 2
     assert [name for name, _ in result.differing_compounds] == ["Pyruvate"]
     assert detect_compound_list_format(out) is AnalysisMode.LABELLED
-
-    title_text, info_text = format_compound_list_export_message(result)
-    assert "2 compounds" in title_text
-    assert "Pyruvate" in info_text
-    assert "tR 7 to 7.6" in info_text
-    assert "lOffset 0.08 to 0.16" in info_text
-    assert "rOffset" not in info_text
-    assert "IS_Std" not in info_text
-    assert "median" in info_text
-    assert "Export Session" in info_text
 
     _fresh_db(tmp_path, monkeypatch, "reimported_labelled.db")
     imported_count = import_compound_excel(out, AnalysisMode.LABELLED)
@@ -308,9 +295,7 @@ def test_unlabelled_compound_list_export_and_reimport_roundtrip(
     ]
 
 
-def test_main_window_export_compound_list_action_and_dialog(
-    qapp, empty_db, tmp_path, monkeypatch
-):
+def test_main_window_exports_compound_list(qapp, empty_db, tmp_path, monkeypatch):
     from PySide6.QtWidgets import QFileDialog
     from conftest import _make_window
 
@@ -321,32 +306,16 @@ def test_main_window_export_compound_list_action_and_dialog(
         )
 
     window = _make_window(monkeypatch)
-    shown = []
     out = tmp_path / "exported_list.xlsx"
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(out), ""))
+    shown = []
     monkeypatch.setattr(
-        window,
-        "_create_message_box",
-        lambda kind, title, text, info="", *a: shown.append((kind, title, text, info)) or Mock(),
+        window, "_create_message_box", lambda kind, *a: shown.append(kind) or Mock()
     )
     try:
-        window.compound_data_loaded = False
-        window._update_menu_states()
-        assert not window.export_compound_list_action.isEnabled()
-        assert window.export_compound_list_action.isEnabled() == window.export_method_action.isEnabled()
-
-        window.compound_data_loaded = True
-        window._update_menu_states()
-        assert window.export_compound_list_action.isEnabled()
-
         window.export_compound_list()
     finally:
         window.close()
 
-    assert out.exists()
-    assert len(shown) == 1
-    kind, title, text, info = shown[0]
-    assert kind == "information"
-    assert title == "Compound List Exported"
-    assert "1 compound" in text
-    assert "Export Session" in info
+    assert shown == ["information"]
+    assert detect_compound_list_format(out) is AnalysisMode.LABELLED

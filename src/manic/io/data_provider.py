@@ -11,10 +11,6 @@ from typing import Dict, List, Optional, Sequence
 import numpy as np
 
 from manic.models.database import get_connection
-from manic.models.session_activity import (
-    CompoundWindowSummary,
-    get_effective_compound_window_summaries,
-)
 from manic.io.mm_matching import (
     parse_mm_tokens,
     resolve_mm_samples_from_names,
@@ -221,9 +217,6 @@ class DataProvider:
             return [row["sample_name"] for row in conn.execute(
                 "SELECT sample_name FROM samples WHERE deleted=0 ORDER BY sample_name"
             )]
-
-    def get_compound_window_summaries(self) -> Dict[str, CompoundWindowSummary]:
-        return get_effective_compound_window_summaries()
 
     def resolve_mm_samples(self, mm_files_field: Optional[str]) -> List[str]:
         """Resolve MM sample patterns to concrete sample names.

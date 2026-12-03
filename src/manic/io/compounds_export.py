@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import sqlite3
-from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -13,8 +12,8 @@ from manic.models.analysis import AnalysisMode
 from manic.models.database import get_connection
 from manic.models.session_activity import (
     CompoundWindowSummary,
-    format_window_value,
-    get_effective_compound_window_summaries,
+    effective_window_summaries,
+    format_range,
 )
 
 LABELLED_HEADERS = (
@@ -131,8 +130,6 @@ def _unlabelled_row(
 def export_compound_list(
     filepath: str | Path,
     analysis_mode: AnalysisMode | str = AnalysisMode.LABELLED,
-    *,
-    connection: sqlite3.Connection | None = None,
 ) -> CompoundListExportResult:
     """Write active compounds to an .xlsx file that import_compound_excel can re-import.
 
@@ -142,8 +139,8 @@ def export_compound_list(
     path = Path(filepath)
     mode = AnalysisMode.coerce(analysis_mode)
 
-    conn_ctx = nullcontext(connection) if connection is not None else get_connection()
-    with conn_ctx as conn:
+    summaries = effective_window_summaries()
+    with get_connection() as conn:
         compound_rows = conn.execute(
             """
             SELECT compound_name, retention_time, loffset, roffset, mass0, label_atoms,
@@ -154,7 +151,6 @@ def export_compound_list(
             ORDER BY id
             """
         ).fetchall()
-        summaries = get_effective_compound_window_summaries(connection=conn)
 
         ions_by_compound: dict[str, list[sqlite3.Row]] = {}
         if mode is AnalysisMode.UNLABELLED:
@@ -179,7 +175,7 @@ def export_compound_list(
     for comp in compound_rows:
         name = comp["compound_name"]
         summary = summaries[name]
-        if summary.has_differences:
+        if summary.retention_time.differs or summary.loffset.differs or summary.roffset.differs:
             differing.append((name, summary))
         if mode is AnalysisMode.UNLABELLED:
             rows_to_write.append(
@@ -188,25 +184,14 @@ def export_compound_list(
         else:
             rows_to_write.append(_labelled_row(comp, summary))
 
-    workbook = None
-    try:
-        workbook = xlsxwriter.Workbook(str(path))
+    # Rows are built above, so a refused compound leaves no partial file behind.
+    with xlsxwriter.Workbook(str(path)) as workbook:
         worksheet = workbook.add_worksheet("Compounds")
         for col, header in enumerate(headers):
             worksheet.write_string(0, col, header)
         for row_idx, values in enumerate(rows_to_write, start=1):
             for col, value in enumerate(values):
                 _write_cell(worksheet, row_idx, col, value)
-        workbook.close()
-        workbook = None
-    except Exception:
-        if workbook is not None:
-            try:
-                workbook.close()
-            except Exception:
-                pass
-        path.unlink(missing_ok=True)
-        raise
 
     return CompoundListExportResult(
         filepath=path,
@@ -235,9 +220,7 @@ def format_compound_list_export_message(
                 ("rOffset", summary.roffset),
             ):
                 if field_summary.differs:
-                    lo = format_window_value(field_summary.minimum)
-                    hi = format_window_value(field_summary.maximum)
-                    fields.append(f"{label} {lo} to {hi}")
+                    fields.append(f"{label} {format_range(field_summary)}")
             lines.append(f"• {name} ({', '.join(fields)})")
         parts.append("\n".join(lines))
 

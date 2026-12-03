@@ -8,11 +8,7 @@ from manic.io.data_exporter import DataExporter
 from manic.io.legacy_rebuild import rebuild_export_from_files
 from manic.models import database
 from manic.models.analysis import AnalysisMode
-from manic.models.session_activity import (
-    FieldSummary,
-    format_tr_range_cell,
-    get_effective_compound_window_summaries,
-)
+from manic.models.session_activity import FieldSummary, effective_window_summaries
 
 
 def _insert_eic(sample: str, compound: str, time, matrix, *, deleted: int = 0) -> None:
@@ -47,11 +43,10 @@ def test_effective_window_summaries_with_zero_active_samples(empty_db):
             "VALUES ('Pyruvate', 'DeletedSample', 99.0, 9.0, 9.0, 0)"
         )
 
-    summaries = get_effective_compound_window_summaries()
+    summaries = effective_window_summaries()
     assert summaries["Pyruvate"].retention_time == FieldSummary(7.25, 7.25, 7.25)
     assert summaries["Pyruvate"].loffset == FieldSummary(0.15, 0.15, 0.15)
     assert summaries["Pyruvate"].roffset == FieldSummary(0.25, 0.25, 0.25)
-    assert format_tr_range_cell(summaries["Pyruvate"].retention_time) == 7.25
 
 
 def test_labelled_export_writes_effective_tr_median_and_range_excluding_deleted_samples(
@@ -59,7 +54,7 @@ def test_labelled_export_writes_effective_tr_median_and_range_excluding_deleted_
 ):
     with database.get_connection() as conn:
         # Shifted: base tR 10.0. Active samples: S1=10.4, S2=10.8, S3=10.0 (default), S4=10.0 (default).
-        # Even count median = (10.0 + 10.4) / 2 = 10.2; range = '10 to 10.8'.
+        # Even count median = (10.0 + 10.4) / 2 = 10.2; range = '10-10.8'.
         # Deleted sample S_del has tR 99.0 (with sample_deleted=0) and must be excluded.
         conn.execute(
             "INSERT INTO compounds (compound_name, retention_time, loffset, roffset, "
@@ -108,8 +103,8 @@ def test_labelled_export_writes_effective_tr_median_and_range_excluding_deleted_
         assert ws["C4"].value == pytest.approx(10.2)
         assert ws["D4"].value == pytest.approx(10.2)
         assert ws["E4"].value == pytest.approx(5.75)
-        assert ws["C5"].value == "10 to 10.8"
-        assert ws["D5"].value == "10 to 10.8"
+        assert ws["C5"].value == "10-10.8"
+        assert ws["D5"].value == "10-10.8"
         assert ws["E5"].value == pytest.approx(5.75)
         assert isinstance(ws["E5"].value, (int, float))
         assert [ws.cell(row, 2).value for row in range(6, 10)] == ["S1", "S2", "S3", "S4"]
@@ -121,7 +116,7 @@ def test_labelled_export_writes_effective_tr_median_and_range_excluding_deleted_
         assert ws["A5"].value == "tR set (min to max)"
         assert ws["C4"].value == pytest.approx(10.2)
         assert ws["D4"].value == pytest.approx(5.75)
-        assert ws["C5"].value == "10 to 10.8"
+        assert ws["C5"].value == "10-10.8"
         assert ws["D5"].value == pytest.approx(5.75)
         assert isinstance(ws["D5"].value, (int, float))
     assert wb["Abundances"]["A6"].value == "Units"
@@ -155,7 +150,7 @@ def test_unlabelled_export_writes_effective_tr_median_and_range_excluding_delete
                 "INSERT INTO samples (sample_name, file_name, deleted) VALUES (?, ?, ?)",
                 (sample, f"/fake/{sample}.cdf", deleted),
             )
-        # Active samples for Target: 3.0 (S1 default), 3.05 (S2), 3.25 (S3) -> median 3.05, range '3 to 3.25'.
+        # Active samples for Target: 3.0 (S1 default), 3.05 (S2), 3.25 (S3) -> median 3.05, range '3-3.25'.
         conn.executemany(
             "INSERT INTO session_activity "
             "(compound_name, sample_name, retention_time, loffset, roffset, sample_deleted) "
@@ -181,7 +176,7 @@ def test_unlabelled_export_writes_effective_tr_median_and_range_excluding_delete
         assert ws["A4"].value == "tR set (min to max)"
         assert ws["C3"].value == pytest.approx(3.05)
         assert ws["D3"].value == pytest.approx(6.125)
-        assert ws["C4"].value == "3 to 3.25"
+        assert ws["C4"].value == "3-3.25"
         assert ws["D4"].value == pytest.approx(6.125)
         assert isinstance(ws["D4"].value, (int, float))
         assert [ws.cell(row, 2).value for row in range(first_sample_row, first_sample_row + 3)] == [
@@ -205,7 +200,7 @@ def test_legacy_rebuild_uses_compound_list_tr_explicitly(tmp_path):
         ["Mass", None, 116.0, 116.0],
         ["Isotope", None, 0, 1],
         ["tR set (median)", None, 4.3, 4.3],
-        ["tR set (min to max)", None, "4.2 to 4.4", "4.2 to 4.4"],
+        ["tR set (min to max)", None, "4.2-4.4", "4.2-4.4"],
         [None, "S1", 100.0, 10.0],
     ):
         ws_in.append(row)

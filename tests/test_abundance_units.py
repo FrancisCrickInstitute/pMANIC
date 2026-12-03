@@ -2,6 +2,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from manic.models.session_activity import FieldSummary
 from manic.sheet_generators.abundances import write
 
 
@@ -239,7 +240,8 @@ def _unlabelled_abundance_rows(bulk, int_std_amount=5.0, mm_samples=()):
     out = BytesIO()
     workbook = xlsxwriter.Workbook(out, {"in_memory": True})
     unlabelled_results._write_abundances(
-        workbook, exporter, list(bulk), compounds, list(meta.values()), meta, bulk, None
+        workbook, exporter, list(bulk), compounds, list(meta.values()), meta, bulk, None,
+        {c.compound_name: FieldSummary.of([c.retention_time]) for c in compounds},
     )
     workbook.close()
     out.seek(0)

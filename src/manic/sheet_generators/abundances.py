@@ -8,7 +8,7 @@ from manic.processors.calibration import internal_standard_amount
 from manic.sheet_generators.formats import (
     baseline_off_header,
     peak_verdict_formats,
-    resolve_window_summaries,
+    resolve_tr_summaries,
     write_tr_rows,
 )
 from manic.validation.peak_verdict import PeakVerdict
@@ -25,7 +25,7 @@ def write(
     *,
     provider=None,
     validation_data=None,
-    window_summaries=None,
+    tr_summaries=None,
 ) -> None:
     """
     Write the 'Abundances' sheet.
@@ -66,9 +66,7 @@ def write(
         compounds = provider.get_all_compounds()
         samples = provider.get_all_samples()
 
-    summaries = resolve_window_summaries(
-        compounds, provider=provider, window_summaries=window_summaries
-    )
+    tr_summaries = resolve_tr_summaries(compounds, provider, tr_summaries)
 
     # Build column structure - only M+0 for each compound (total abundance)
     compound_names = []
@@ -100,7 +98,7 @@ def write(
     for col in range(len(compound_names)):
         worksheet.write(2, col + 2, 0)
 
-    write_tr_rows(worksheet, 3, compound_names, summaries)
+    write_tr_rows(worksheet, 3, compound_names, tr_summaries)
 
     mrrf_values = {}
     assumed_mrrf: set = set()

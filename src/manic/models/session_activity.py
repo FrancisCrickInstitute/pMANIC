@@ -65,9 +65,9 @@ def effective_window_summaries() -> dict[str, CompoundWindowSummary]:
         rows = conn.execute(
             """
             SELECT c.compound_name,
-                   COALESCE(sa.retention_time, c.retention_time, 0) AS retention_time,
-                   COALESCE(sa.loffset, c.loffset, 0) AS loffset,
-                   COALESCE(sa.roffset, c.roffset, 0) AS roffset
+                   COALESCE(sa.retention_time, c.retention_time, 0.0) AS retention_time,
+                   COALESCE(sa.loffset, c.loffset, 0.0) AS loffset,
+                   COALESCE(sa.roffset, c.roffset, 0.0) AS roffset
             FROM compounds c
             LEFT JOIN samples s ON s.deleted = 0
             LEFT JOIN session_activity sa

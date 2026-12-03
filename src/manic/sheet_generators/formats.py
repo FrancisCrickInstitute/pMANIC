@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Mapping
 
+from manic.io.data_provider import DataProvider
 from manic.models.session_activity import (
     FieldSummary,
     effective_tr_summaries,
@@ -30,7 +31,7 @@ def resolve_tr_summaries(compounds, provider, tr_summaries) -> Mapping[str, Fiel
     """Return the set-tR summary per compound for the two tR header rows."""
     if tr_summaries is not None:
         return tr_summaries
-    if provider is None:
+    if provider is None or isinstance(provider, DataProvider):
         return effective_tr_summaries()
     # A provider without the database (external-data rebuild) has no per-sample overrides.
     return {

@@ -447,7 +447,7 @@ with the unlabelled columns (`QIon`, `QualifierIon1`/`QualifierIon2` with expect
 ratios and tolerances, `tR Window`, and the shared metadata columns) so it can be
 re-imported into a new unlabelled session. `tR`, `lOffset`, and `rOffset` are written
 as the median across active samples; where samples differ, the result dialogue names
-each compound with its `min to max` range. Baseline correction, deconvolution settings,
+each compound with its range, for example `tR 7.09-7.14`. Baseline correction, deconvolution settings,
 and per-sample settings are not included in a compound list and are kept by
 **File → Export Session...**.
 

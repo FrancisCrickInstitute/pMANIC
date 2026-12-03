@@ -184,14 +184,18 @@ def export_compound_list(
         else:
             rows_to_write.append(_labelled_row(comp, summary))
 
-    # Rows are built above, so a refused compound leaves no partial file behind.
-    with xlsxwriter.Workbook(str(path)) as workbook:
-        worksheet = workbook.add_worksheet("Compounds")
-        for col, header in enumerate(headers):
-            worksheet.write_string(0, col, header)
-        for row_idx, values in enumerate(rows_to_write, start=1):
-            for col, value in enumerate(values):
-                _write_cell(worksheet, row_idx, col, value)
+    try:
+        with xlsxwriter.Workbook(str(path)) as workbook:
+            worksheet = workbook.add_worksheet("Compounds")
+            for col, header in enumerate(headers):
+                worksheet.write_string(0, col, header)
+            for row_idx, values in enumerate(rows_to_write, start=1):
+                for col, value in enumerate(values):
+                    _write_cell(worksheet, row_idx, col, value)
+    except Exception:
+        # The workbook still closes on an error, so remove the truncated file it wrote.
+        path.unlink(missing_ok=True)
+        raise
 
     return CompoundListExportResult(
         filepath=path,

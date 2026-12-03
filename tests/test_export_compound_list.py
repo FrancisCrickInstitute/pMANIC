@@ -2,7 +2,10 @@ from unittest.mock import Mock
 
 import pytest
 
-from manic.io.compounds_export import export_compound_list
+from manic.io.compounds_export import (
+    export_compound_list,
+    format_compound_list_export_message,
+)
 from manic.io.compounds_import import detect_compound_list_format, import_compound_excel
 from manic.models import database
 from manic.models.analysis import AnalysisMode
@@ -80,6 +83,9 @@ def test_labelled_compound_list_export_and_reimport_roundtrip(
     assert result.compound_count == 2
     assert [name for name, _ in result.differing_compounds] == ["Pyruvate"]
     assert detect_compound_list_format(out) is AnalysisMode.LABELLED
+
+    _, info = format_compound_list_export_message(result)
+    assert "Pyruvate (tR 7-7.6, lOffset 0.08-0.16)" in info
 
     _fresh_db(tmp_path, monkeypatch, "reimported_labelled.db")
     imported_count = import_compound_excel(out, AnalysisMode.LABELLED)

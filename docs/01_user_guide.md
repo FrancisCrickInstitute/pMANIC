@@ -379,7 +379,7 @@ MANIC can save the state of your analysis, including compound definitions, integ
 **File → Export Compound List...**
 
 * **Function:** Writes active compounds (excluding deleted ones) to an `.xlsx` spreadsheet in the format accepted by **File → Load Compounds/Parameter List**, for either labelled or unlabelled sessions.
-* **Window values:** `tR`, `lOffset`, and `rOffset` are written as the median effective value across active samples. If samples differ for any compound, the result dialogue lists each differing compound with its `min to max` range and notes that the median was written.
+* **Window values:** `tR`, `lOffset`, and `rOffset` are written as the median effective value across active samples. If samples differ for any compound, the result dialogue lists each differing compound with its range, for example `tR 7.09-7.14`, and notes that the median was written.
 * **What is NOT saved:** Baseline correction, deconvolution settings (level, fit type, noise gate), and per-sample settings (sample overrides, peak reviews, per-sample curve fits, and sample notes) are not included in a compound list. Use **File → Export Session...** to keep them.
 * **Use Case:** Carrying updated retention times, offsets, qualifier tolerances, or newly added compounds into a new experiment.
 

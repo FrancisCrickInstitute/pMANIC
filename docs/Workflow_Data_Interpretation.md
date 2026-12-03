@@ -2,7 +2,7 @@
 
 When you export data from MANIC (Step 5), the application generates a multi-sheet Excel workbook. This document explains the labelled (isotope-tracing) sheets. Unlabelled sessions write **Raw Values** and **Abundances** in the same matrix layout, then add **Qualifier QC**. See [Unlabelled Targeted Analysis](Unlabelled_Targeted_Analysis.md#8-excel-export).
 
-Every data matrix sheet begins with header rows giving `Compound Name`, `Mass`, `Isotope` (labelled sheets only), `tR set (median)`, and `tR set (min to max)` (followed by `Units` on **Abundances**). The two tR rows report the set integration-window centres across active samples, not observed peak apexes. When every active sample shares one set tR, `tR set (min to max)` holds that single number rather than a text range.
+Every data matrix sheet begins with header rows giving `Compound Name`, `Mass`, `Isotope` (labelled sheets only), `tR (median)`, and `tR (min to max)` (followed by `Units` on **Abundances**). The two tR rows report the set integration-window centres across active samples, not observed peak apexes. When every active sample shares one set tR, `tR (min to max)` holds that single number rather than a text range.
 
 ---
 

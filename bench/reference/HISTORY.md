@@ -106,7 +106,7 @@ Deconvolution now fits the same context that extraction guarantees (`max(0.20, m
 
 ## 2026-12-03, #340
 
-Replace the single `tR` row with `tR set (median)` and `tR set (min to max)` rows on every data matrix sheet. No number is computed differently; the reported table diffs reflect rows below the tR header shifting down by one.
+Replace the single `tR` row with `tR (median)` and `tR (min to max)` rows on every data matrix sheet. No number is computed differently; the reported table diffs reflect rows below the tR header shifting down by one.
 
 **labelled**
 

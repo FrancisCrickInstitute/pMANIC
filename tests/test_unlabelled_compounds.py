@@ -478,16 +478,16 @@ def test_unlabelled_excel_export_uses_targeted_sheets(empty_db, tmp_path):
     assert raw["C1"].value == "Target"
     assert raw["D1"].value == "Passed"
     assert raw["A2"].value == "Mass"
-    assert raw["A3"].value == "tR set (median)"
-    assert raw["A4"].value == "tR set (min to max)"
+    assert raw["A3"].value == "tR (median)"
+    assert raw["A4"].value == "tR (min to max)"
     assert raw["C2"].value == pytest.approx(217)
     assert raw["C3"].value == pytest.approx(1.0)
     assert raw["C4"].value == pytest.approx(1.0)
     assert raw["C5"].value == pytest.approx(10.0)
     abundances = workbook["Abundances"]
     assert abundances["C1"].value == "Target"
-    assert abundances["A3"].value == "tR set (median)"
-    assert abundances["A4"].value == "tR set (min to max)"
+    assert abundances["A3"].value == "tR (median)"
+    assert abundances["A4"].value == "tR (min to max)"
     assert abundances["A5"].value == "Units"
     qc = workbook["Qualifier QC"]
     # C-G Target, H gap, I-P Passed (two qualifiers), Q gap, R-V Failed.

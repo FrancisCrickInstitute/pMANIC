@@ -40,8 +40,8 @@ def read_raw_values_workbook(path: str) -> tuple[List[str], Dict[str, Dict[str, 
       Row 1: 'Compound Name'       | None | [compound names per isotopologue column]
       Row 2: 'Mass'                | None | [mass per isotopologue]
       Row 3: 'Isotope'             | None | [0..k]
-      Row 4: 'tR set (median)'     | None | [median set retention time] (or legacy 'tR')
-      Row 5: 'tR set (min to max)' | None | [set retention time range] (absent in legacy exports)
+      Row 4: 'tR (median)'         | None | [median set retention time] (or legacy 'tR')
+      Row 5: 'tR (min to max)'     | None | [set retention time range] (absent in legacy exports)
       Row 6+ (or Row 5+): None     | sample_name | [values]
     """
     df = pd.read_excel(path, sheet_name="Raw Values", header=None, engine="openpyxl")

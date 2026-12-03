@@ -203,8 +203,8 @@ def test_read_raw_values_workbook_matches_between_old_and_new_layouts(tmp_path: 
         ['Compound Name', None, 'A', 'A', 'B'],
         ['Mass', None, 100.0, 100.0, 50.0],
         ['Isotope', None, 0, 1, 0],
-        ['tR set (median)', None, 1.05, 1.05, 2.0],
-        ['tR set (min to max)', None, '1-1.1', '1-1.1', 2.0],
+        ['tR (median)', None, 1.05, 1.05, 2.0],
+        ['tR (min to max)', None, '1-1.1', '1-1.1', 2.0],
         [None, 'S1', 10.0, 2.0, 5.0],
         [None, 'S2', 20.0, 3.0, 7.0],
     ):

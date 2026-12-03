@@ -98,8 +98,8 @@ def test_labelled_export_writes_effective_tr_median_and_range_excluding_deleted_
     # Sheets with per-isotopologue columns: C-D = Shifted (M0, M1), E = Uniform (M0).
     for sheet_name in ("Raw Values", "Corrected Values", "Isotope Ratio"):
         ws = wb[sheet_name]
-        assert ws["A4"].value == "tR set (median)"
-        assert ws["A5"].value == "tR set (min to max)"
+        assert ws["A4"].value == "tR (median)"
+        assert ws["A5"].value == "tR (min to max)"
         assert ws["C4"].value == pytest.approx(10.2)
         assert ws["D4"].value == pytest.approx(10.2)
         assert ws["E4"].value == pytest.approx(5.75)
@@ -112,8 +112,8 @@ def test_labelled_export_writes_effective_tr_median_and_range_excluding_deleted_
     # Sheets with one column per compound: C = Shifted, D = Uniform.
     for sheet_name in ("% Label Incorporation", "% Carbons Labelled", "Abundances"):
         ws = wb[sheet_name]
-        assert ws["A4"].value == "tR set (median)"
-        assert ws["A5"].value == "tR set (min to max)"
+        assert ws["A4"].value == "tR (median)"
+        assert ws["A5"].value == "tR (min to max)"
         assert ws["C4"].value == pytest.approx(10.2)
         assert ws["D4"].value == pytest.approx(5.75)
         assert ws["C5"].value == "10-10.8"
@@ -172,8 +172,8 @@ def test_unlabelled_export_writes_effective_tr_median_and_range_excluding_delete
     wb = openpyxl.load_workbook(out, data_only=True)
     for sheet_name, first_sample_row in (("Raw Values", 5), ("Abundances", 6)):
         ws = wb[sheet_name]
-        assert ws["A3"].value == "tR set (median)"
-        assert ws["A4"].value == "tR set (min to max)"
+        assert ws["A3"].value == "tR (median)"
+        assert ws["A4"].value == "tR (min to max)"
         assert ws["C3"].value == pytest.approx(3.05)
         assert ws["D3"].value == pytest.approx(6.125)
         assert ws["C4"].value == "3-3.25"
@@ -199,8 +199,8 @@ def test_legacy_rebuild_uses_compound_list_tr_explicitly(tmp_path):
         ["Compound Name", None, "Ala", "Ala"],
         ["Mass", None, 116.0, 116.0],
         ["Isotope", None, 0, 1],
-        ["tR set (median)", None, 4.3, 4.3],
-        ["tR set (min to max)", None, "4.2-4.4", "4.2-4.4"],
+        ["tR (median)", None, 4.3, 4.3],
+        ["tR (min to max)", None, "4.2-4.4", "4.2-4.4"],
         [None, "S1", 100.0, 10.0],
     ):
         ws_in.append(row)
@@ -218,8 +218,8 @@ def test_legacy_rebuild_uses_compound_list_tr_explicitly(tmp_path):
         "Abundances",
     ):
         ws = wb_out[sheet_name]
-        assert ws["A4"].value == "tR set (median)"
-        assert ws["A5"].value == "tR set (min to max)"
+        assert ws["A4"].value == "tR (median)"
+        assert ws["A5"].value == "tR (min to max)"
         assert ws["C4"].value == pytest.approx(4.25)
         assert ws["C5"].value == pytest.approx(4.25)
         assert isinstance(ws["C5"].value, (int, float))

@@ -371,14 +371,14 @@ still make scientific sense, then add Qualifier QC and Notes.
 
 ### Raw Values
 
-Matrix of Q-ion areas only (`Compound Name`, `Mass`, `tR set (median)`, `tR set (min to max)`). There is no
+Matrix of Q-ion areas only (`Compound Name`, `Mass`, `tR (median)`, `tR (min to max)`). There is no
 isotope row and no qualifier-ion columns. `Mass` is the Q *m/z*. The two tR rows report the set
 integration-window centres across active samples, not observed peak apexes. When every active sample
 shares the same set tR, the range row holds that single number.
 
 ### Abundances
 
-Same Q-only matrix (`Compound Name`, `Mass`, `tR set (median)`, `tR set (min to max)`), plus a Units row. With an internal standard this is the
+Same Q-only matrix (`Compound Name`, `Mass`, `tR (median)`, `tR (min to max)`), plus a Units row. With an internal standard this is the
 single-point calibrated amount (or a relative value when `Amount in StdMix`
 is missing). Without an IS the units row says `Peak Area`. There is no
 isotope row: unlabelled amount is not a sum of isotopologues.

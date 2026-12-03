@@ -41,14 +41,14 @@ def resolve_tr_summaries(compounds, provider, tr_summaries) -> Mapping[str, Fiel
 
 
 def write_tr_rows(worksheet, start_row: int, compound_names, tr_summaries) -> None:
-    """Write the 'tR set (median)' and 'tR set (min to max)' header rows."""
+    """Write the 'tR (median)' and 'tR (min to max)' header rows."""
     summaries = [tr_summaries[name] for name in compound_names]
     # One whole row at a time: the workbook is written in constant-memory mode.
-    worksheet.write(start_row, 0, "tR set (median)")
+    worksheet.write(start_row, 0, "tR (median)")
     worksheet.write(start_row, 1, None)
     for col, summary in enumerate(summaries, start=2):
         worksheet.write(start_row, col, summary.median)
-    worksheet.write(start_row + 1, 0, "tR set (min to max)")
+    worksheet.write(start_row + 1, 0, "tR (min to max)")
     worksheet.write(start_row + 1, 1, None)
     for col, summary in enumerate(summaries, start=2):
         worksheet.write(

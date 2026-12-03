@@ -126,7 +126,6 @@ class DataProvider:
         self._targeted_area_cache: Dict[tuple, List[float]] = {}
         self._has_quantifier_cache: Dict[str, bool] = {}
         self._active_samples_cache: Optional[List[str]] = None
-        self._window_summaries_cache: Optional[Dict[str, CompoundWindowSummary]] = None
         self._corrector_local = threading.local()
         self._cache_valid: bool = False
 
@@ -145,7 +144,6 @@ class DataProvider:
         self._targeted_area_cache.clear()
         self._has_quantifier_cache.clear()
         self._active_samples_cache = None
-        self._window_summaries_cache = None
         self._cache_valid = False
 
     def seed_compound_raw_areas(
@@ -225,12 +223,7 @@ class DataProvider:
             )]
 
     def get_compound_window_summaries(self) -> Dict[str, CompoundWindowSummary]:
-        if self._window_summaries_cache is not None:
-            return self._window_summaries_cache
-        summaries = get_effective_compound_window_summaries()
-        if self._cache_valid:
-            self._window_summaries_cache = summaries
-        return summaries
+        return get_effective_compound_window_summaries()
 
     def resolve_mm_samples(self, mm_files_field: Optional[str]) -> List[str]:
         """Resolve MM sample patterns to concrete sample names.

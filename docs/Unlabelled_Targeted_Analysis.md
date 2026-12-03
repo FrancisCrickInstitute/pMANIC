@@ -440,6 +440,17 @@ The last sheet lists your sample notes, one row per note, with the columns
 `Compound`, `Sample` and `Note`. It has its header row even with no notes.
 See [Sample notes](01_user_guide.md#sample-notes).
 
+### Exporting the compound list
+
+**File → Export Compound List...** writes active compounds to an `.xlsx` workbook
+with the unlabelled columns (`QIon`, `QualifierIon1`/`QualifierIon2` with expected
+ratios and tolerances, `tR Window`, and the shared metadata columns) so it can be
+re-imported into a new unlabelled session. `tR`, `lOffset`, and `rOffset` are written
+as the median across active samples; where samples differ, the result dialogue names
+each compound with its `min to max` range. Baseline correction, deconvolution settings,
+and per-sample settings are not included in a compound list and are kept by
+**File → Export Session...**.
+
 ---
 
 ## 9. Reading the plots

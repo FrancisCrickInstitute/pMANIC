@@ -18,7 +18,7 @@ def _raw_value_fills(path):
     raw = openpyxl.load_workbook(path)["Raw Values"]
     return {
         row[1].value: {cell.fill.fgColor.rgb for cell in row[2:]}
-        for row in raw.iter_rows(min_row=5)
+        for row in raw.iter_rows(min_row=6)
     }
 
 

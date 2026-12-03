@@ -82,17 +82,17 @@ class TestCarbonEnrichmentAPE:
         wb = load_workbook(output)
         ws = wb["% Carbons Labelled"]
 
-        # MM_01 (Row 5): Should be 0.0 (Background - Background)
-        assert ws["C5"].value == 0.0
-
-        # Sample_Baseline (Row 6): Should be 0.0 (50% - 50%)
+        # MM_01 (Row 6): Should be 0.0 (Background - Background)
         assert ws["C6"].value == 0.0
 
-        # Sample_High (Row 7): Should be 50.0 (100% - 50%)
-        assert ws["C7"].value == 50.0
+        # Sample_Baseline (Row 7): Should be 0.0 (50% - 50%)
+        assert ws["C7"].value == 0.0
 
-        # Sample_Low (Row 8): Should be 0.0 (0% - 50% clamped)
-        assert ws["C8"].value == 0.0
+        # Sample_High (Row 8): Should be 50.0 (100% - 50%)
+        assert ws["C8"].value == 50.0
+
+        # Sample_Low (Row 9): Should be 0.0 (0% - 50% clamped)
+        assert ws["C9"].value == 0.0
 
     @pytest.fixture
     def mock_provider_no_background(self):
@@ -138,7 +138,7 @@ class TestCarbonEnrichmentAPE:
         ws = wb["% Carbons Labelled"]
 
         # Sample_Full: 100% enrichment, 0 baseline = 100% APE
-        assert ws["C5"].value == 100.0
+        assert ws["C6"].value == 100.0
 
 
 @pytest.mark.parametrize(
@@ -212,8 +212,8 @@ class TestCarbonEnrichmentEdgeCases:
         ws = wb["% Carbons Labelled"]
 
         # Both samples should be 0.0 for unlabelable compound
-        assert ws["C5"].value == 0.0
         assert ws["C6"].value == 0.0
+        assert ws["C7"].value == 0.0
 
     @pytest.fixture
     def mock_provider_multiple_mm(self):
@@ -268,5 +268,6 @@ class TestCarbonEnrichmentEdgeCases:
         wb = load_workbook(output)
         ws = wb["% Carbons Labelled"]
 
-        # Sample_Test (Row 7): 100% enrichment - 50% avg baseline = 50%
-        assert ws["C7"].value == 50.0
+        # Sample_Test (Row 8): 100% enrichment - 50% avg baseline = 50%
+        assert ws["B8"].value == "Sample_Test"
+        assert ws["C8"].value == 50.0

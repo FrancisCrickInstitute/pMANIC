@@ -165,13 +165,13 @@ class TestAbundanceCalculations:
         wb = load_workbook(output)
         ws = wb["Abundances"]
 
-        # Headers are in rows 1-5, data starts at row 6
+        # Headers are in rows 1-6, data starts at row 7
         # Column structure: [empty, Sample, Compound1, Compound2, ...]
         # scyllo-Ins should be in column 3 (index C)
-        # Sample rows: row 6 = Sample_MM1, row 7 = Sample1
+        # Sample rows: row 7 = Sample_MM1, row 8 = Sample1
 
-        scyllo_ins_abundance_mm = ws["C6"].value  # Sample_MM1 (MM file)
-        scyllo_ins_abundance_non_mm = ws["C7"].value  # Sample1 (non-MM)
+        scyllo_ins_abundance_mm = ws["C7"].value  # Sample_MM1 (MM file)
+        scyllo_ins_abundance_non_mm = ws["C8"].value  # Sample1 (non-MM)
 
         # MM samples should use amount_in_std_mix, regular samples use int_std_amount
         assert scyllo_ins_abundance_mm == 0.5, (
@@ -182,8 +182,8 @@ class TestAbundanceCalculations:
         )
 
         # Non-internal-standard metabolite should also be scaled differently per sample
-        pyruvate_mm = ws["D6"].value
-        pyruvate_non_mm = ws["D7"].value
+        pyruvate_mm = ws["D7"].value
+        pyruvate_non_mm = ws["D8"].value
 
         # Expected values based on formula: total_signal=650, IS signal=1000, MRRF=2
         assert pyruvate_mm == pytest.approx(0.1625)

@@ -11,6 +11,10 @@ from manic.processors.natural_abundance_correction import (
 )
 
 from manic.io.mm_matching import resolve_mm_samples_from_names
+from manic.models.session_activity import (
+    CompoundWindowSummary,
+    compound_window_summaries_from_rows,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +43,10 @@ class InMemoryDataProvider:
 
     def get_all_samples(self) -> List[str]:
         return list(self._samples)
+
+    def get_compound_window_summaries(self) -> Dict[str, CompoundWindowSummary]:
+        # In-memory rebuilds have no session overrides, so median, min and max all equal the compound list.
+        return compound_window_summaries_from_rows(self._compounds)
 
     def get_sample_raw_data(self, sample_name: str) -> Dict[str, List[float]]:
         return self._raw.get(sample_name, {})

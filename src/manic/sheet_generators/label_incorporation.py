@@ -4,13 +4,28 @@ import logging
 from typing import List
 
 from manic.models.database import get_connection
-from manic.sheet_generators.formats import baseline_off_header, peak_verdict_formats
+from manic.sheet_generators.formats import (
+    baseline_off_header,
+    peak_verdict_formats,
+    resolve_window_summaries,
+    write_tr_rows,
+)
 from manic.validation.peak_verdict import PeakVerdict
 
 logger = logging.getLogger(__name__)
 
 
-def write(workbook, exporter, progress_callback, start_progress: int, end_progress: int, *, provider=None, validation_data=None) -> None:
+def write(
+    workbook,
+    exporter,
+    progress_callback,
+    start_progress: int,
+    end_progress: int,
+    *,
+    provider=None,
+    validation_data=None,
+    window_summaries=None,
+) -> None:
     """
     Write the '% Label Incorporation' sheet.
 
@@ -35,19 +50,20 @@ def write(workbook, exporter, progress_callback, start_progress: int, end_progre
         compounds = provider.get_all_compounds()
         samples = provider.get_all_samples()
 
+    summaries = resolve_window_summaries(
+        compounds, provider=provider, window_summaries=window_summaries
+    )
+
     # Build column structure - only compounds with labeling (M+0 base)
     compound_names = []
     masses = []
-    retention_times = []
 
     for compound_row in compounds:
         compound_name = compound_row['compound_name']
         mass0 = compound_row['mass0'] or 0
-        rt = compound_row['retention_time'] or 0
 
         compound_names.append(compound_name)
         masses.append(mass0)
-        retention_times.append(rt)
 
     # Headers
     worksheet.write(0, 0, 'Compound Name')
@@ -68,19 +84,16 @@ def write(workbook, exporter, progress_callback, start_progress: int, end_progre
     for col in range(len(compound_names)):
         worksheet.write(2, col + 2, 0)
 
-    worksheet.write(3, 0, 'tR')
-    worksheet.write(3, 1, None)
-    for col, rt in enumerate(retention_times):
-        worksheet.write(3, col + 2, rt)
+    write_tr_rows(worksheet, 3, compound_names, summaries)
 
     # Background ratios from MM files
     logger.info("Calculating background ratios from MM files for % label incorporation...")
     background_ratios = (provider.get_background_ratios(compounds) if provider is not None
                          else exporter._calculate_background_ratios(compounds))
 
-    # Rows 5+: values per sample
+    # Rows 6+: values per sample
     for sample_idx, sample_name in enumerate(samples):
-        row = 4 + sample_idx
+        row = 5 + sample_idx
         worksheet.write(row, 0, None)
         worksheet.write(row, 1, sample_name)
 

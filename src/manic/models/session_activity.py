@@ -11,13 +11,184 @@ providing sample-specific parameter overrides that persist during the current se
 
 import logging
 import sqlite3
+import statistics
 from contextlib import nullcontext
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import Iterable, List, Optional
 
 from manic.models.database import get_connection
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class FieldSummary:
+    """Median, minimum and maximum effective value across active samples."""
+
+    median: float
+    minimum: float
+    maximum: float
+
+    @property
+    def differs(self) -> bool:
+        return self.minimum != self.maximum
+
+
+@dataclass(frozen=True, slots=True)
+class CompoundWindowSummary:
+    """Effective window parameters for one compound across active samples."""
+
+    retention_time: FieldSummary
+    loffset: FieldSummary
+    roffset: FieldSummary
+
+    @property
+    def has_differences(self) -> bool:
+        return (
+            self.retention_time.differs
+            or self.loffset.differs
+            or self.roffset.differs
+        )
+
+
+def format_window_value(value: float) -> str:
+    """Format a retention time or offset to up to 4 decimals with trailing zeros trimmed."""
+    text = f"{float(value):.4f}".rstrip("0").rstrip(".")
+    return "0" if text in ("", "-0") else text
+
+
+def format_tr_range_cell(summary: FieldSummary) -> float | str:
+    """Return a single numeric value when min equals max, else '<min> to <max>'."""
+    if summary.minimum == summary.maximum:
+        return summary.minimum
+    return (
+        f"{format_window_value(summary.minimum)} to "
+        f"{format_window_value(summary.maximum)}"
+    )
+
+
+def _row_value(row: object, key: str, default: float = 0.0) -> float:
+    if isinstance(row, dict):
+        value = row.get(key, default)
+    else:
+        try:
+            value = row[key]
+        except (KeyError, IndexError, TypeError):
+            value = getattr(row, key, default)
+    return float(default if value is None else value)
+
+
+def _row_name(row: object) -> str:
+    if isinstance(row, dict):
+        return str(row["compound_name"])
+    try:
+        return str(row["compound_name"])
+    except (KeyError, IndexError, TypeError):
+        return str(getattr(row, "compound_name"))
+
+
+def compound_window_summaries_from_rows(
+    compounds: Iterable[object],
+) -> dict[str, CompoundWindowSummary]:
+    """Build summaries from compound-list values alone (no per-sample overrides)."""
+    summaries: dict[str, CompoundWindowSummary] = {}
+    for row in compounds:
+        rt = _row_value(row, "retention_time", 0.0)
+        lo = _row_value(row, "loffset", 0.0)
+        ro = _row_value(row, "roffset", 0.0)
+        summaries[_row_name(row)] = CompoundWindowSummary(
+            retention_time=FieldSummary(rt, rt, rt),
+            loffset=FieldSummary(lo, lo, lo),
+            roffset=FieldSummary(ro, ro, ro),
+        )
+    return summaries
+
+
+def _summarise_field(
+    override_values: list[float], base_value: float, active_sample_count: int
+) -> FieldSummary:
+    if active_sample_count <= 0 or not override_values:
+        return FieldSummary(base_value, base_value, base_value)
+    missing = max(0, active_sample_count - len(override_values))
+    values = override_values + [base_value] * missing
+    return FieldSummary(
+        median=float(statistics.median(values)),
+        minimum=min(values),
+        maximum=max(values),
+    )
+
+
+def get_effective_compound_window_summaries(
+    connection: sqlite3.Connection | None = None,
+) -> dict[str, CompoundWindowSummary]:
+    """Summarise effective tR, loffset and roffset per active compound across active samples.
+
+    Active samples with no session_activity row inherit the compound's stored value.
+    With zero active samples, median, min and max all equal the compound's own value.
+    """
+    conn_ctx = nullcontext(connection) if connection is not None else get_connection()
+    with conn_ctx as conn:
+        compounds = conn.execute(
+            """
+            SELECT compound_name, retention_time, loffset, roffset
+            FROM compounds
+            WHERE deleted = 0
+            ORDER BY id
+            """
+        ).fetchall()
+        active_sample_count = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM samples WHERE deleted = 0"
+            ).fetchone()[0]
+        )
+        # Join samples because deleting a sample sets samples.deleted = 1, not sa.sample_deleted.
+        override_rows = (
+            conn.execute(
+                """
+                SELECT sa.compound_name, sa.retention_time, sa.loffset, sa.roffset
+                FROM session_activity sa
+                JOIN compounds c
+                    ON c.compound_name = sa.compound_name AND c.deleted = 0
+                JOIN samples s
+                    ON s.sample_name = sa.sample_name AND s.deleted = 0
+                WHERE sa.sample_deleted = 0
+                """
+            ).fetchall()
+            if active_sample_count > 0
+            else []
+        )
+
+    overrides_by_compound: dict[str, list[sqlite3.Row]] = {}
+    for row in override_rows:
+        overrides_by_compound.setdefault(row["compound_name"], []).append(row)
+
+    summaries: dict[str, CompoundWindowSummary] = {}
+    for comp in compounds:
+        name = comp["compound_name"]
+        base_rt = float(comp["retention_time"] or 0.0)
+        base_lo = float(comp["loffset"] or 0.0)
+        base_ro = float(comp["roffset"] or 0.0)
+        rows = overrides_by_compound.get(name, [])
+
+        rt_overrides = [
+            float(r["retention_time"]) if r["retention_time"] is not None else base_rt
+            for r in rows
+        ]
+        lo_overrides = [
+            float(r["loffset"]) if r["loffset"] is not None else base_lo
+            for r in rows
+        ]
+        ro_overrides = [
+            float(r["roffset"]) if r["roffset"] is not None else base_ro
+            for r in rows
+        ]
+
+        summaries[name] = CompoundWindowSummary(
+            retention_time=_summarise_field(rt_overrides, base_rt, active_sample_count),
+            loffset=_summarise_field(lo_overrides, base_lo, active_sample_count),
+            roffset=_summarise_field(ro_overrides, base_ro, active_sample_count),
+        )
+    return summaries
 
 
 @dataclass(frozen=True, slots=True)

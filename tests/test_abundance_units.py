@@ -56,15 +56,15 @@ class TestAbundanceExportLogic:
         unit_calls = [
             c.args[2]
             for c in worksheet.write.call_args_list
-            if c.args[0] == 4 and c.args[1] >= 2
+            if c.args[0] == 5 and c.args[1] >= 2
         ]
         assert unit_calls == ["nmol", "nmol", "Relative"]
 
-        # Math check (Row 5)
+        # Math check (Row 6)
         val_calls = [
             c.args[2]
             for c in worksheet.write.call_args_list
-            if c.args[0] == 5 and c.args[1] >= 2
+            if c.args[0] == 6 and c.args[1] >= 2
         ]
         assert val_calls[1] == pytest.approx(2.5)  # Absolute
         assert val_calls[2] == pytest.approx(5.0)  # Relative
@@ -86,11 +86,11 @@ class TestAbundanceExportLogic:
 
         write(workbook, exporter, None, 0, 100, provider=provider)
 
-        # Math check (Row 5)
+        # Math check (Row 6)
         val_calls = [
             c.args[2]
             for c in worksheet.write.call_args_list
-            if c.args[0] == 5 and c.args[1] >= 2
+            if c.args[0] == 6 and c.args[1] >= 2
         ]
 
         # Using M+1 internal standard signal (100.0):
@@ -124,19 +124,19 @@ class TestAbundanceExportLogic:
 
         write(workbook, exporter, None, 0, 100, provider=provider)
 
-        # Assert Headers (Row 4): Should all be "Peak Area"
+        # Assert Headers (Row 5): Should all be "Peak Area"
         unit_calls = [
             c.args[2]
             for c in worksheet.write.call_args_list
-            if c.args[0] == 4 and c.args[1] >= 2
+            if c.args[0] == 5 and c.args[1] >= 2
         ]
         assert all(u == "Peak Area" for u in unit_calls)
 
-        # Assert Values (Row 5): Signals are 500.0 in the fixture
+        # Assert Values (Row 6): Signals are 500.0 in the fixture
         val_calls = [
             c.args[2]
             for c in worksheet.write.call_args_list
-            if c.args[0] == 5 and c.args[1] >= 2
+            if c.args[0] == 6 and c.args[1] >= 2
         ]
         assert val_calls[0] == 500.0  # Sum of corrected areas for Cmp_Absolute
         assert val_calls[1] == 500.0  # Sum of corrected areas for Cmp_Relative
@@ -158,7 +158,7 @@ class TestAbundanceExportLogic:
         val_calls = [
             c.args[2]
             for c in worksheet.write.call_args_list
-            if c.args[0] == 5 and c.args[1] >= 2
+            if c.args[0] == 6 and c.args[1] >= 2
         ]
         assert val_calls == [10.0, None, None]
 
@@ -184,9 +184,9 @@ class TestAbundanceExportLogic:
                 for c in worksheet.write.call_args_list
                 if c.args[0] == row and c.args[1] >= 2
             ]
-            for row in (5, 6)
+            for row in (6, 7)
         }
-        assert rows == {5: [1.0, 0.25, 0.5], 6: [None, None, None]}
+        assert rows == {6: [1.0, 0.25, 0.5], 7: [None, None, None]}
 
     def test_zero_amount_in_std_mix_leaves_mm_cells_empty(self, setup_base_mocks):
         """amount_in_std_mix 0: an MM sample must not borrow the biological samples' amount."""
@@ -205,7 +205,7 @@ class TestAbundanceExportLogic:
         mm_row = [
             c.args[2]
             for c in worksheet.write.call_args_list
-            if c.args[0] == 5 and c.args[1] >= 2
+            if c.args[0] == 6 and c.args[1] >= 2
         ]
         assert mm_row == [None, None, None]
 
@@ -244,7 +244,7 @@ def _unlabelled_abundance_rows(bulk, int_std_amount=5.0, mm_samples=()):
     workbook.close()
     out.seek(0)
     sheet = load_workbook(out)["Abundances"]
-    return list(sheet.iter_rows(min_row=5, values_only=True))
+    return list(sheet.iter_rows(min_row=6, values_only=True))
 
 
 def test_unlabelled_missing_internal_standard_signal_leaves_cells_empty():

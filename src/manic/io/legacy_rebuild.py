@@ -141,6 +141,7 @@ def rebuild_export_from_files(
         )
 
     provider = InMemoryDataProvider(compounds, samples, raw_data, use_legacy_integration=use_legacy_integration)
+    window_summaries = provider.get_compound_window_summaries()
 
     # Lightweight exporter-like context (only needs internal_standard_compound)
     exporter_ctx = SimpleNamespace(internal_standard_compound=internal_standard)
@@ -155,11 +156,26 @@ def rebuild_export_from_files(
     if progress_callback:
         progress_callback(0)
 
-    sheet_raw_values.write(workbook, exporter_ctx, progress_callback, 0, 20, provider=provider)
-    sheet_corrected_values.write(workbook, exporter_ctx, progress_callback, 20, 40, provider=provider)
-    sheet_isotope_ratios.write(workbook, exporter_ctx, progress_callback, 40, 60, provider=provider)
-    sheet_label_incorporation.write(workbook, exporter_ctx, progress_callback, 60, 80, provider=provider)
-    sheet_abundances.write(workbook, exporter_ctx, progress_callback, 80, 100, provider=provider)
+    sheet_raw_values.write(
+        workbook, exporter_ctx, progress_callback, 0, 20,
+        provider=provider, window_summaries=window_summaries,
+    )
+    sheet_corrected_values.write(
+        workbook, exporter_ctx, progress_callback, 20, 40,
+        provider=provider, window_summaries=window_summaries,
+    )
+    sheet_isotope_ratios.write(
+        workbook, exporter_ctx, progress_callback, 40, 60,
+        provider=provider, window_summaries=window_summaries,
+    )
+    sheet_label_incorporation.write(
+        workbook, exporter_ctx, progress_callback, 60, 80,
+        provider=provider, window_summaries=window_summaries,
+    )
+    sheet_abundances.write(
+        workbook, exporter_ctx, progress_callback, 80, 100,
+        provider=provider, window_summaries=window_summaries,
+    )
 
     workbook.close()
     if progress_callback:

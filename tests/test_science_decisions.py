@@ -192,10 +192,10 @@ def test_assumed_mrrf_writes_relative_unit():
     workbook.close()
     output.seek(0)
     sheet = load_workbook(output)["Abundances"]
-    assert sheet["C5"].value == "nmol", (
+    assert sheet["C6"].value == "nmol", (
         "Calibrated has amount_in_std_mix=1.0 and MM samples, so Units is nmol"
     )
-    assert sheet["D5"].value == "Relative", (
+    assert sheet["D6"].value == "Relative", (
         "Assumed has amount_in_std_mix=1.0 but resolve_mm_samples returns none, "
         "so MRRF is assumed and Units is Relative"
     )

@@ -58,7 +58,7 @@ def test_standard_without_amount_in_std_mix_rebuilds_peak_areas(qapp, tmp_path, 
         window.close()
 
     assert shown == [("Update Complete", f"Export rebuilt successfully to:\n{out}")]
-    rows = list(load_workbook(out, read_only=True)["Abundances"].iter_rows(min_row=5, max_row=7, values_only=True))
+    rows = list(load_workbook(out, read_only=True)["Abundances"].iter_rows(min_row=6, max_row=8, values_only=True))
     assert rows == [
         ("Units", None, "Peak Area", "Peak Area"),
         (None, "MM_01", 100.0, 50.0),

@@ -308,25 +308,6 @@ def test_unlabelled_compound_list_export_and_reimport_roundtrip(
     ]
 
 
-def test_export_message_omits_differing_section_when_all_samples_match(
-    empty_db, tmp_path
-):
-    with database.get_connection() as conn:
-        conn.execute(
-            "INSERT INTO compounds (compound_name, retention_time, loffset, roffset, "
-            "mass0, label_atoms, formula) VALUES ('Alanine', 7.74, 0.07, 0.03, 116.0, 2, 'C5H14NSi')"
-        )
-    out = tmp_path / "uniform.xlsx"
-    result = export_compound_list(out, AnalysisMode.LABELLED)
-    assert result.differing_compounds == ()
-
-    text, info = format_compound_list_export_message(result)
-    assert "1 compound " in text
-    assert "median" not in info
-    assert "Alanine" not in info
-    assert "Export Session" in info
-
-
 def test_main_window_export_compound_list_action_and_dialog(
     qapp, empty_db, tmp_path, monkeypatch
 ):

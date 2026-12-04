@@ -7,6 +7,7 @@ import pytest
 import xlsxwriter
 from openpyxl import load_workbook
 
+from manic.models.session_activity import FieldSummary
 from manic.io.data_exporter import DataExporter
 from manic.io.data_provider import DataProvider
 from manic.io.in_memory_provider import InMemoryDataProvider
@@ -56,7 +57,7 @@ def test_label_incorporation_background_subtracted_percentage():
             return {"Pyruvate": [100.0, 25.0]}
 
     value = _sheet_cell(
-        label_incorporation.write, Provider(), "% Label Incorporation", "C5"
+        label_incorporation.write, Provider(), "% Label Incorporation", "C6"
     )
     assert value == pytest.approx(16.0), (
         "(25 - 0.05*100) / 125 * 100"
@@ -87,7 +88,7 @@ def test_label_incorporation_zero_total_is_zero():
             return {"Pyruvate": [0.0, 0.0]}
 
     value = _sheet_cell(
-        label_incorporation.write, Provider(), "% Label Incorporation", "C5"
+        label_incorporation.write, Provider(), "% Label Incorporation", "C6"
     )
     assert value == 0.0, "total_signal==0 yields 0.0"
 
@@ -111,9 +112,9 @@ def test_isotope_ratio_uses_sum_of_areas_as_denominator():
         def get_sample_corrected_data(self, sample_name):
             return {"Pyruvate": [100.0, 50.0, 25.0]}
 
-    m0 = _sheet_cell(isotope_ratios.write, Provider(), "Isotope Ratio", "C5")
-    m1 = _sheet_cell(isotope_ratios.write, Provider(), "Isotope Ratio", "D5")
-    m2 = _sheet_cell(isotope_ratios.write, Provider(), "Isotope Ratio", "E5")
+    m0 = _sheet_cell(isotope_ratios.write, Provider(), "Isotope Ratio", "C6")
+    m1 = _sheet_cell(isotope_ratios.write, Provider(), "Isotope Ratio", "D6")
+    m2 = _sheet_cell(isotope_ratios.write, Provider(), "Isotope Ratio", "E6")
     assert m0 == pytest.approx(100.0 / 175.0), "100 / (100+50+25)"
     assert m1 == pytest.approx(50.0 / 175.0), "50 / (100+50+25)"
     assert m2 == pytest.approx(25.0 / 175.0), "25 / (100+50+25)"
@@ -138,7 +139,7 @@ def test_isotope_ratio_all_zero_is_zero():
         def get_sample_corrected_data(self, sample_name):
             return {"Pyruvate": [0.0, 0.0, 0.0]}
 
-    m0 = _sheet_cell(isotope_ratios.write, Provider(), "Isotope Ratio", "C5")
+    m0 = _sheet_cell(isotope_ratios.write, Provider(), "Isotope Ratio", "C6")
     assert m0 == 0.0, "total_area==0 writes 0.0"
 
 
@@ -163,8 +164,8 @@ def test_corrected_values_sheet_writes_stored_vector_unchanged():
         def get_sample_corrected_data(self, sample_name):
             return {"Pyruvate": list(stored)}
 
-    m0 = _sheet_cell(corrected_values.write, Provider(), "Corrected Values", "C5")
-    m1 = _sheet_cell(corrected_values.write, Provider(), "Corrected Values", "D5")
+    m0 = _sheet_cell(corrected_values.write, Provider(), "Corrected Values", "C6")
+    m1 = _sheet_cell(corrected_values.write, Provider(), "Corrected Values", "D6")
     assert m0 == 12.5
     assert m1 == 3.25
 
@@ -271,12 +272,13 @@ def test_unlabelled_abundances_units_row_marks_assumed_mrrf_as_relative():
     output = BytesIO()
     workbook = xlsxwriter.Workbook(output, {"in_memory": True})
     unlabelled_results._write_abundances(
-        workbook, exporter, [], compounds, list(meta.values()), meta, {}, None
+        workbook, exporter, [], compounds, list(meta.values()), meta, {}, None,
+        {c.compound_name: FieldSummary.of([c.retention_time]) for c in compounds},
     )
     workbook.close()
     output.seek(0)
     sheet = load_workbook(output)["Abundances"]
-    assert [sheet.cell(4, col).value for col in (3, 4)] == ["nmol", "Relative"]
+    assert [sheet.cell(5, col).value for col in (3, 4)] == ["nmol", "Relative"]
     assert exporter.assumed_mrrf == {"NoStandard"}
 
 
@@ -310,6 +312,6 @@ def test_abundances_units_row_marks_assumed_mrrf_as_relative(empty_db):
     workbook.close()
     output.seek(0)
     sheet = load_workbook(output)["Abundances"]
-    units = {sheet.cell(1, col).value: sheet.cell(5, col).value for col in range(3, 5)}
+    units = {sheet.cell(1, col).value: sheet.cell(6, col).value for col in range(3, 5)}
     assert units == {"ISTD": "nmol", "NoStandard": "Relative"}
     assert exporter.assumed_mrrf == {"NoStandard"}

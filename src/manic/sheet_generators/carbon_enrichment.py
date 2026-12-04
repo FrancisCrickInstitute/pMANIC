@@ -4,7 +4,12 @@ import logging
 from typing import Dict, List
 
 from manic.models.database import get_connection
-from manic.sheet_generators.formats import baseline_off_header, peak_verdict_formats
+from manic.sheet_generators.formats import (
+    baseline_off_header,
+    peak_verdict_formats,
+    resolve_tr_summaries,
+    write_tr_rows,
+)
 from manic.validation.peak_verdict import PeakVerdict
 
 logger = logging.getLogger(__name__)
@@ -45,6 +50,7 @@ def write(
     *,
     provider=None,
     validation_data=None,
+    tr_summaries=None,
 ) -> None:
     """
     Write the '% Carbons Labelled' sheet.
@@ -126,19 +132,18 @@ def write(
             "Reporting absolute enrichment instead."
         )
 
+    tr_summaries = resolve_tr_summaries(compounds, provider, tr_summaries)
+
     # 3. Build Headers
     compound_names = []
     masses = []
-    retention_times = []
 
     for compound_row in compounds:
         compound_names.append(compound_row["compound_name"])
         if isinstance(compound_row, dict):
             masses.append(compound_row.get("mass0") or 0)
-            retention_times.append(compound_row.get("retention_time") or 0)
         else:
             masses.append(compound_row["mass0"] or 0)
-            retention_times.append(compound_row["retention_time"] or 0)
 
     worksheet.write(0, 0, "Compound Name")
     worksheet.write(0, 1, None)
@@ -163,14 +168,11 @@ def write(
     for col in range(len(compound_names)):
         worksheet.write(2, col + 2, 0)
 
-    worksheet.write(3, 0, "tR")
-    worksheet.write(3, 1, None)
-    for col, rt in enumerate(retention_times):
-        worksheet.write(3, col + 2, rt)
+    write_tr_rows(worksheet, 3, compound_names, tr_summaries)
 
     # 4. Calculate and Write Data
     for sample_idx, sample_name in enumerate(samples):
-        row = 4 + sample_idx
+        row = 5 + sample_idx
         worksheet.write(row, 0, None)
         worksheet.write(row, 1, sample_name)
 

@@ -478,14 +478,17 @@ def test_unlabelled_excel_export_uses_targeted_sheets(empty_db, tmp_path):
     assert raw["C1"].value == "Target"
     assert raw["D1"].value == "Passed"
     assert raw["A2"].value == "Mass"
-    assert raw["A3"].value == "tR"
+    assert raw["A3"].value == "tR (median)"
+    assert raw["A4"].value == "tR (min to max)"
     assert raw["C2"].value == pytest.approx(217)
     assert raw["C3"].value == pytest.approx(1.0)
-    assert raw["C4"].value == pytest.approx(10.0)
+    assert raw["C4"].value == pytest.approx(1.0)
+    assert raw["C5"].value == pytest.approx(10.0)
     abundances = workbook["Abundances"]
     assert abundances["C1"].value == "Target"
-    assert abundances["A3"].value == "tR"
-    assert abundances["A4"].value == "Units"
+    assert abundances["A3"].value == "tR (median)"
+    assert abundances["A4"].value == "tR (min to max)"
+    assert abundances["A5"].value == "Units"
     qc = workbook["Qualifier QC"]
     # C-G Target, H gap, I-P Passed (two qualifiers), Q gap, R-V Failed.
     assert [[cell.value for cell in row] for row in qc.iter_rows()] == [
@@ -631,10 +634,10 @@ def test_unlabelled_excel_export_colours_peak_reviews(empty_db, tmp_path):
 
     workbook = openpyxl.load_workbook(export_path, data_only=True)
     raw = workbook["Raw Values"]
-    assert raw["C4"].value == pytest.approx(10.0)
-    assert raw["C4"].fill.fgColor.rgb == "FFE5D4F1"
-    assert raw["D4"].fill.fgColor.rgb == "FFE0C9A6"
-    assert raw["C5"].fill.patternType != "solid"
+    assert raw["C5"].value == pytest.approx(10.0)
+    assert raw["C5"].fill.fgColor.rgb == "FFE5D4F1"
+    assert raw["D5"].fill.fgColor.rgb == "FFE0C9A6"
+    assert raw["C6"].fill.patternType != "solid"
 
     assert session_export.export_session_method(
         str(tmp_path / "method"),
@@ -748,8 +751,8 @@ def test_deconvolution_on_quantifies_q_only_and_pairs_vq(empty_db, tmp_path):
     assert DataExporter(AnalysisMode.UNLABELLED).export_to_excel(str(export_path))
     exported = openpyxl.load_workbook(export_path, data_only=True)
     raw = exported["Raw Values"]
-    assert raw["C4"].value == pytest.approx(areas[0])
-    assert raw["D4"].value is None
+    assert raw["C5"].value == pytest.approx(areas[0])
+    assert raw["D5"].value is None
     qc = exported["Qualifier QC"]
     assert qc["C6"].value == pytest.approx(areas[0])
     assert qc["D6"].value == pytest.approx(areas[1])

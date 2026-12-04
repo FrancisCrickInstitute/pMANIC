@@ -11,6 +11,7 @@ providing sample-specific parameter overrides that persist during the current se
 
 import logging
 import sqlite3
+import statistics
 from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import List, Optional
@@ -18,6 +19,85 @@ from typing import List, Optional
 from manic.models.database import get_connection
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class FieldSummary:
+    """Median, minimum and maximum of one window setting across active samples."""
+
+    median: float
+    minimum: float
+    maximum: float
+
+    @classmethod
+    def of(cls, values: list[float]) -> "FieldSummary":
+        return cls(float(statistics.median(values)), min(values), max(values))
+
+    @property
+    def differs(self) -> bool:
+        return self.minimum != self.maximum
+
+
+@dataclass(frozen=True, slots=True)
+class CompoundWindowSummary:
+    retention_time: FieldSummary
+    loffset: FieldSummary
+    roffset: FieldSummary
+
+
+def format_window_value(value: float) -> str:
+    """Up to 4 decimals, the precision the app accepts, with trailing zeros trimmed."""
+    return f"{value:.4f}".rstrip("0").rstrip(".")
+
+
+def format_range(summary: FieldSummary) -> str:
+    return f"{format_window_value(summary.minimum)} - {format_window_value(summary.maximum)}"
+
+
+def effective_window_summaries() -> dict[str, CompoundWindowSummary]:
+    """Summarise each active compound's effective tR and offsets across active samples.
+
+    A sample without an override uses the compound's value, so every active sample
+    counts once. With no active samples the compound's own values are returned.
+    """
+    with get_connection() as conn:
+        # Join samples: deleting a sample sets samples.deleted, never sa.sample_deleted.
+        rows = conn.execute(
+            """
+            SELECT c.compound_name,
+                   COALESCE(sa.retention_time, c.retention_time, 0.0) AS retention_time,
+                   COALESCE(sa.loffset, c.loffset, 0.0) AS loffset,
+                   COALESCE(sa.roffset, c.roffset, 0.0) AS roffset
+            FROM compounds c
+            LEFT JOIN samples s ON s.deleted = 0
+            LEFT JOIN session_activity sa
+                   ON sa.compound_name = c.compound_name
+                  AND sa.sample_name = s.sample_name
+                  AND sa.sample_deleted = 0
+            WHERE c.deleted = 0
+            ORDER BY c.id
+            """
+        ).fetchall()
+
+    by_compound: dict[str, list[sqlite3.Row]] = {}
+    for row in rows:
+        by_compound.setdefault(row["compound_name"], []).append(row)
+    return {
+        name: CompoundWindowSummary(
+            *(
+                FieldSummary.of([row[field] for row in group])
+                for field in ("retention_time", "loffset", "roffset")
+            )
+        )
+        for name, group in by_compound.items()
+    }
+
+
+def effective_tr_summaries() -> dict[str, FieldSummary]:
+    return {
+        name: summary.retention_time
+        for name, summary in effective_window_summaries().items()
+    }
 
 
 @dataclass(frozen=True, slots=True)

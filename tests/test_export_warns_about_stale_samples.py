@@ -54,7 +54,7 @@ def test_export_with_a_stale_sample_asks_before_writing(
 
         if accept:
             raw = openpyxl.load_workbook(out)["Raw Values"]
-            assert [raw["B5"].value, raw["B6"].value] == ["s1", "s2"]
+            assert [raw["B6"].value, raw["B7"].value] == ["s1", "s2"]
         else:
             assert locations == []
             assert not out.exists()

@@ -5,7 +5,12 @@ from typing import List
 
 from manic.models.database import get_connection
 from manic.processors.calibration import internal_standard_amount
-from manic.sheet_generators.formats import baseline_off_header, peak_verdict_formats
+from manic.sheet_generators.formats import (
+    baseline_off_header,
+    peak_verdict_formats,
+    resolve_tr_summaries,
+    write_tr_rows,
+)
 from manic.validation.peak_verdict import PeakVerdict
 
 logger = logging.getLogger(__name__)
@@ -20,6 +25,7 @@ def write(
     *,
     provider=None,
     validation_data=None,
+    tr_summaries=None,
 ) -> None:
     """
     Write the 'Abundances' sheet.
@@ -60,21 +66,20 @@ def write(
         compounds = provider.get_all_compounds()
         samples = provider.get_all_samples()
 
+    tr_summaries = resolve_tr_summaries(compounds, provider, tr_summaries)
+
     # Build column structure - only M+0 for each compound (total abundance)
     compound_names = []
     masses = []
-    retention_times = []
 
     for compound_row in compounds:
         compound_name = compound_row["compound_name"]
         mass0 = compound_row["mass0"] or 0
-        rt = compound_row["retention_time"] or 0
 
         compound_names.append(compound_name)
         masses.append(mass0)
-        retention_times.append(rt)
 
-    # Headers (5 rows)
+    # Headers (6 rows)
     worksheet.write(0, 0, "Compound Name")
     worksheet.write(0, 1, None)
     for col, compound_row in enumerate(compounds):
@@ -93,10 +98,7 @@ def write(
     for col in range(len(compound_names)):
         worksheet.write(2, col + 2, 0)
 
-    worksheet.write(3, 0, "tR")
-    worksheet.write(3, 1, None)
-    for col, rt in enumerate(retention_times):
-        worksheet.write(3, col + 2, rt)
+    write_tr_rows(worksheet, 3, compound_names, tr_summaries)
 
     mrrf_values = {}
     assumed_mrrf: set = set()
@@ -120,8 +122,8 @@ def write(
             )
         exporter.assumed_mrrf = assumed_mrrf
 
-    worksheet.write(4, 0, "Units")
-    worksheet.write(4, 1, None)
+    worksheet.write(5, 0, "Units")
+    worksheet.write(5, 1, None)
     is_std_selected = exporter.internal_standard_compound is not None
     for col, compound_row in enumerate(compounds):
         if not is_std_selected:
@@ -139,7 +141,7 @@ def write(
                 unit = "Relative"
 
         unit_fmt = rel_unit_format if str(unit).strip().lower() in {"rel", "relative"} else None
-        worksheet.write(4, col + 2, unit, unit_fmt)
+        worksheet.write(5, col + 2, unit, unit_fmt)
 
     # Resolve internal standard metadata if selected
     internal_std_int_amount = None
@@ -193,9 +195,9 @@ def write(
         mm_field = _row_get(intstd_row, "mm_files")
         internal_std_mm_samples = _resolve_mm_samples(mm_field)
 
-    # Rows 6+: values per sample
+    # Rows 7+: values per sample
     for sample_idx, sample_name in enumerate(samples):
-        row = 5 + sample_idx
+        row = 6 + sample_idx
         worksheet.write(row, 0, None)
         worksheet.write(row, 1, sample_name)
 

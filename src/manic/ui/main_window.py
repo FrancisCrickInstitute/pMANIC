@@ -173,6 +173,7 @@ class MainWindow(QMainWindow):
         self.load_cdf_action = None
         self.load_compound_action = None
         self.export_method_action = None
+        self.export_compound_list_action = None
         self.export_data_action = None
         self.import_session_action = None
         self.clear_session_action = None
@@ -370,6 +371,10 @@ class MainWindow(QMainWindow):
         self.export_method_action = QAction("Export Session...", self)
         self.export_method_action.triggered.connect(self.export_method)
         file_menu.addAction(self.export_method_action)
+
+        self.export_compound_list_action = QAction("Export Compound List...", self)
+        self.export_compound_list_action.triggered.connect(self.export_compound_list)
+        file_menu.addAction(self.export_compound_list_action)
 
         self.import_session_action = QAction("Import Session...", self)
         self.import_session_action.setShortcut(QKeySequence("Ctrl+I"))
@@ -1072,6 +1077,7 @@ class MainWindow(QMainWindow):
         )
 
         self.export_method_action.setEnabled(self.compound_data_loaded)
+        self.export_compound_list_action.setEnabled(self.compound_data_loaded)
 
         self.export_data_action.setEnabled(
             self.compound_data_loaded
@@ -2196,6 +2202,7 @@ class MainWindow(QMainWindow):
             self.load_compound_action.setEnabled(False)
             self.export_data_action.setEnabled(False)
             self.export_method_action.setEnabled(False)
+            self.export_compound_list_action.setEnabled(False)
 
             scope = f"EICs of {', '.join(sample_names)}" if sample_names else "all EICs"
             self.mass_tol_progress_dialog = self._build_progress_dialog(
@@ -2470,6 +2477,44 @@ class MainWindow(QMainWindow):
                 f"An error occurred during export:\n{str(e)}",
             )
             msg_box.exec()
+
+    def export_compound_list(self):
+        """Export active compounds to a re-importable Excel compound list."""
+        from PySide6.QtWidgets import QFileDialog
+        from manic.io.compounds_export import (
+            export_compound_list,
+            format_compound_list_export_message,
+        )
+
+        file_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export Compound List",
+            "compound_list.xlsx",
+            "Excel Workbook (*.xlsx);;All files (*.*)",
+        )
+
+        if not file_path:
+            return
+        if not file_path.lower().endswith(".xlsx"):
+            file_path += ".xlsx"
+
+        try:
+            result = export_compound_list(file_path, self.analysis_mode)
+            text, informative_text = format_compound_list_export_message(result)
+            self._show_message(
+                "information",
+                "Compound List Exported",
+                text,
+                informative_text,
+            )
+            logger.info("Compound list exported to %s", result.filepath)
+        except Exception as e:
+            logger.error(f"Compound list export error: {e}")
+            self._show_message(
+                "critical",
+                "Export Error",
+                f"An error occurred during export:\n{str(e)}",
+            )
 
     def import_session(self):
         """Import session overrides from a session file."""

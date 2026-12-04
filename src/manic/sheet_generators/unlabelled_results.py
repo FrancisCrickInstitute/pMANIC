@@ -4,7 +4,12 @@ from typing import Callable
 
 from manic.io.compound_reader import read_compound
 from manic.processors.calibration import internal_standard_amount
-from manic.sheet_generators.formats import baseline_off_header, peak_verdict_formats
+from manic.sheet_generators.formats import (
+    baseline_off_header,
+    peak_verdict_formats,
+    resolve_tr_summaries,
+    write_tr_rows,
+)
 from manic.validation.peak_verdict import PeakVerdict
 from manic.validation.unlabelled_identity import (
     QualifierOutcome,
@@ -32,6 +37,7 @@ def write(
     exporter,
     progress_callback: Callable[[int], None] | None = None,
     validation_data=None,
+    tr_summaries=None,
 ) -> None:
     provider = exporter._provider
     samples = provider.get_all_samples()
@@ -39,6 +45,7 @@ def write(
     compounds = [read_compound(row["compound_name"]) for row in compound_rows]
     compound_meta = {row["compound_name"]: row for row in compound_rows}
     bulk_data = provider.load_bulk_sample_data()
+    tr_summaries = resolve_tr_summaries(compound_rows, provider, tr_summaries)
 
     _write_raw_values(
         workbook,
@@ -46,6 +53,7 @@ def write(
         compounds,
         bulk_data,
         validation_data,
+        tr_summaries,
     )
     if progress_callback:
         progress_callback(30)
@@ -59,6 +67,7 @@ def write(
         compound_meta,
         bulk_data,
         validation_data,
+        tr_summaries,
     )
     if progress_callback:
         progress_callback(60)
@@ -75,7 +84,7 @@ def write(
         progress_callback(100)
 
 
-def _write_q_column_headers(worksheet, compounds, baseline_off_header_format) -> None:
+def _write_q_column_headers(worksheet, compounds, baseline_off_header_format, tr_summaries) -> None:
     worksheet.write(0, 0, "Compound Name")
     worksheet.write(0, 1, None)
     for col, compound in enumerate(compounds):
@@ -89,20 +98,17 @@ def _write_q_column_headers(worksheet, compounds, baseline_off_header_format) ->
     for col, compound in enumerate(compounds):
         worksheet.write(1, col + 2, compound.analysis_channels[0].mz)
 
-    worksheet.write(2, 0, "tR")
-    worksheet.write(2, 1, None)
-    for col, compound in enumerate(compounds):
-        worksheet.write(2, col + 2, compound.retention_time)
+    write_tr_rows(worksheet, 2, [compound.compound_name for compound in compounds], tr_summaries)
 
 
-def _write_raw_values(workbook, samples, compounds, bulk_data, validation_data) -> None:
+def _write_raw_values(workbook, samples, compounds, bulk_data, validation_data, tr_summaries) -> None:
     worksheet = workbook.add_worksheet("Raw Values")
     verdict_formats = peak_verdict_formats(workbook)
     baseline_off_header_format = baseline_off_header(workbook)
-    _write_q_column_headers(worksheet, compounds, baseline_off_header_format)
+    _write_q_column_headers(worksheet, compounds, baseline_off_header_format, tr_summaries)
 
     for sample_idx, sample_name in enumerate(samples):
-        row = 3 + sample_idx
+        row = 4 + sample_idx
         worksheet.write(row, 0, None)
         worksheet.write(row, 1, sample_name)
         areas_by_compound = bulk_data.get(sample_name, {})
@@ -122,6 +128,7 @@ def _write_abundances(
     compound_meta,
     bulk_data,
     validation_data,
+    tr_summaries,
 ) -> None:
     worksheet = workbook.add_worksheet("Abundances")
     verdict_formats = peak_verdict_formats(workbook)
@@ -140,10 +147,10 @@ def _write_abundances(
     exporter.assumed_mrrf = assumed_mrrf
 
     is_std_selected = exporter.internal_standard_compound is not None
-    _write_q_column_headers(worksheet, compounds, baseline_off_header_format)
+    _write_q_column_headers(worksheet, compounds, baseline_off_header_format, tr_summaries)
 
-    worksheet.write(3, 0, "Units")
-    worksheet.write(3, 1, None)
+    worksheet.write(4, 0, "Units")
+    worksheet.write(4, 1, None)
     for col, compound in enumerate(compounds):
         meta = compound_meta[compound.compound_name]
         if not is_std_selected:
@@ -153,7 +160,7 @@ def _write_abundances(
         else:
             unit = "Relative"
         unit_fmt = rel_unit_format if unit == "Relative" else None
-        worksheet.write(3, col + 2, unit, unit_fmt)
+        worksheet.write(4, col + 2, unit, unit_fmt)
 
     internal_meta = compound_meta.get(exporter.internal_standard_compound)
     mm_samples = set()
@@ -163,7 +170,7 @@ def _write_abundances(
         )
 
     for sample_idx, sample_name in enumerate(samples):
-        row = 4 + sample_idx
+        row = 5 + sample_idx
         worksheet.write(row, 0, None)
         worksheet.write(row, 1, sample_name)
         areas_by_compound = bulk_data.get(sample_name, {})

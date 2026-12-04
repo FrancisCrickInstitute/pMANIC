@@ -4,13 +4,18 @@ import logging
 from typing import List
 
 from manic.models.database import get_connection
-from manic.sheet_generators.formats import baseline_off_header, peak_verdict_formats
+from manic.sheet_generators.formats import (
+    baseline_off_header,
+    peak_verdict_formats,
+    resolve_tr_summaries,
+    write_tr_rows,
+)
 from manic.validation.peak_verdict import PeakVerdict
 
 logger = logging.getLogger(__name__)
 
 
-def write(workbook, exporter, progress_callback, start_progress: int, end_progress: int, *, provider=None, validation_data=None) -> None:
+def write(workbook, exporter, progress_callback, start_progress: int, end_progress: int, *, provider=None, validation_data=None, tr_summaries=None) -> None:
     """
     Write the 'Corrected Values' sheet.
 
@@ -35,6 +40,8 @@ def write(workbook, exporter, progress_callback, start_progress: int, end_progre
         compounds = provider.get_all_compounds()
         samples = provider.get_all_samples()
 
+    tr_summaries = resolve_tr_summaries(compounds, provider, tr_summaries)
+
     # Build column structure - same as Raw Values
     baseline_by_name = {
         (
@@ -52,13 +59,11 @@ def write(workbook, exporter, progress_callback, start_progress: int, end_progre
     compound_names = []
     masses = []
     isotopes = []
-    retention_times = []
 
     for compound_row in compounds:
         compound_name = compound_row['compound_name']
         label_atoms = compound_row['label_atoms'] or 0
         mass0 = compound_row['mass0'] or 0
-        rt = compound_row['retention_time'] or 0
 
         num_isotopologues = label_atoms + 1
 
@@ -66,7 +71,6 @@ def write(workbook, exporter, progress_callback, start_progress: int, end_progre
             compound_names.append(compound_name)
             masses.append(mass0)
             isotopes.append(isotope_idx)
-            retention_times.append(rt)
 
     # Headers
     worksheet.write(0, 0, 'Compound Name')
@@ -86,14 +90,11 @@ def write(workbook, exporter, progress_callback, start_progress: int, end_progre
     for col, isotope in enumerate(isotopes):
         worksheet.write(2, col + 2, isotope)
 
-    worksheet.write(3, 0, 'tR')
-    worksheet.write(3, 1, None)
-    for col, rt in enumerate(retention_times):
-        worksheet.write(3, col + 2, rt)
+    write_tr_rows(worksheet, 3, compound_names, tr_summaries)
 
-    # Rows 5+: None | [Sample names] | [Corrected data values]
+    # Rows 6+: None | [Sample names] | [Corrected data values]
     for sample_idx, sample_name in enumerate(samples):
-        row = 4 + sample_idx
+        row = 5 + sample_idx
         worksheet.write(row, 0, None)
         worksheet.write(row, 1, sample_name)
 

@@ -103,3 +103,25 @@ Deconvolution now fits the same context that extraction guarantees (`max(0.20, m
 | Raw Values | 3200 | 394 | 0.15% | 1e+02% |  |
 | Abundances | 2903 | 164 | 1.2% | 1e+02% |  |
 | Qualifier QC | 17799 | 1336 | 0.15% | 1e+02% | 10 |
+
+## 2026-12-03, #340
+
+Replace the single `tR` row with `tR (median)` and `tR (min to max)` rows on every data matrix sheet. No number is computed differently; the reported table diffs reflect rows below the tR header shifting down by one.
+
+**labelled**
+
+| Sheet | Numbers | Changed | Typical change | Largest change | Other cells changed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Raw Values | 14824 | 12058 | 63% | 1e+02% | 469 |
+| Corrected Values | 14824 | 11854 | 92% | 1e+02% | 469 |
+| Isotope Ratio | 14824 | 11794 | 88% | 1e+02% | 469 |
+| % Label Incorporation | 3230 | 2620 | 45% | 1e+02% | 128 |
+| % Carbons Labelled | 3230 | 2626 | 62% | 1e+02% | 128 |
+| Abundances | 2760 | 1939 | 5.4% | 1e+02% | 883 |
+
+**unlabelled**
+
+| Sheet | Numbers | Changed | Typical change | Largest change | Other cells changed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Raw Values | 3300 | 2980 | 30% | 1e+02% | 133 |
+| Abundances | 3003 | 2242 | 18% | 1e+02% | 928 |

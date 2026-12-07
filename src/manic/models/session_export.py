@@ -8,7 +8,6 @@ by maintaining the primacy of raw data while preserving analytical workflows.
 
 import json
 import logging
-import tempfile
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -842,41 +841,6 @@ def get_method_info(file_path: str) -> Optional[Dict[str, Any]]:
 
     except Exception as e:
         logger.error(f"Failed to get method info: {e}")
-        return None
-
-
-def create_method_backup(backup_dir: Optional[str] = None) -> Optional[str]:
-    """
-    Create a backup of the current session method.
-
-    Args:
-        backup_dir: Directory to store backup, defaults to temp directory
-
-    Returns:
-        Path to backup file or None if failed
-    """
-    try:
-        if backup_dir is None:
-            backup_dir = tempfile.gettempdir()
-
-        backup_dir = Path(backup_dir)
-        backup_dir.mkdir(parents=True, exist_ok=True)
-
-        # Generate backup filename with timestamp
-        import datetime
-
-        timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-        backup_path = backup_dir / f"manic_method_backup_{timestamp}.json"
-
-        # Create backup
-        if export_session_method(str(backup_path)):
-            logger.info(f"Session method backup created: {backup_path}")
-            return str(backup_path)
-        else:
-            return None
-
-    except Exception as e:
-        logger.error(f"Failed to create method backup: {e}")
         return None
 
 

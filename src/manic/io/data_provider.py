@@ -196,11 +196,6 @@ class DataProvider:
                 seeded = list(raw_areas)
             self._targeted_area_cache[(sample_name, compound_name)] = seeded
 
-    def get_total_sample_count(self) -> int:
-        with get_connection() as conn:
-            result = conn.execute("SELECT COUNT(*) FROM samples WHERE deleted=0").fetchone()
-            return int(result[0]) if result else 0
-
     def get_all_compounds(self) -> List[dict]:
         with get_connection() as conn:
             sql = (
@@ -633,10 +628,6 @@ class DataProvider:
         if not areas or isotope_index >= len(areas):
             return 0.0
         return float(areas[isotope_index])
-
-    def get_compound_m0_area(self, sample_name: str, compound_name: str) -> float:
-        """Get the M0 isotopologue area for a compound in a sample."""
-        return self.get_compound_isotope_area(sample_name, compound_name, 0)
 
     def get_compound_areas(
         self, sample_name: str, compound_name: str

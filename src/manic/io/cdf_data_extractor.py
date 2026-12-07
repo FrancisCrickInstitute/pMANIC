@@ -1,7 +1,7 @@
 """
-On-demand CDF data extraction for TIC and MS data.
+On-demand CDF data extraction for MS data.
 
-This module provides functions to extract TIC and MS data from CDF files
+This module provides functions to extract MS data from CDF files
 only when needed (e.g., when detailed view is opened), improving import performance.
 """
 
@@ -12,64 +12,11 @@ import numpy as np
 
 from manic.constants import MS_TIME_TOLERANCE, MS_TIME_REFRESH_THRESHOLD
 from manic.io.cdf_reader import read_cdf_file, CdfFileData
-from manic.io.tic_reader import store_tic_data, read_tic
 from manic.io.ms_reader import store_ms_data, read_ms_at_time
 from manic.models.database import get_connection
-from manic.io.tic_reader import TICData
 from manic.io.ms_reader import MSData
 
 logger = logging.getLogger(__name__)
-
-
-def extract_tic_on_demand(sample_name: str) -> Optional["TICData"]:
-    """
-    Extract TIC data on-demand for a sample.
-
-    First checks if TIC data already exists in database. If not, loads the original
-    CDF file and extracts TIC data, then stores it for future use.
-
-    Args:
-        sample_name: Name of the sample
-
-    Returns:
-        TICData object if successful, None otherwise
-    """
-    try:
-        # First, try to load from database
-        tic_data = read_tic(sample_name)
-        if tic_data:
-            logger.debug(f"Loaded existing TIC data for {sample_name}")
-            return tic_data
-
-        # If not in database, extract from original CDF file
-        logger.info(f"Extracting TIC data on-demand for {sample_name}")
-
-        # Get CDF file path from database
-        cdf_path = _get_cdf_path_for_sample(sample_name)
-        if not cdf_path:
-            logger.warning(f"No CDF file path found for sample {sample_name}")
-            return None
-
-        # Load CDF file and extract TIC
-        cdf_data = read_cdf_file(cdf_path)
-        tic_times, tic_intensities = _extract_tic_from_cdf_data(cdf_data)
-
-        if len(tic_times) == 0:
-            logger.warning(f"No TIC data extracted for {sample_name}")
-            return None
-
-        # Store in database for future use
-        if store_tic_data(sample_name, tic_times, tic_intensities):
-            logger.info(f"Stored TIC data for {sample_name}: {len(tic_times)} points")
-            # Return the newly extracted data
-            return read_tic(sample_name)
-        else:
-            logger.error(f"Failed to store TIC data for {sample_name}")
-            return None
-
-    except Exception as e:
-        logger.error(f"Failed to extract TIC on-demand for {sample_name}: {e}")
-        return None
 
 
 def extract_ms_on_demand(
@@ -214,24 +161,6 @@ def _get_cdf_path_for_sample(sample_name: str) -> Optional[str]:
         return None
 
 
-def _extract_tic_from_cdf_data(cdf_data: CdfFileData) -> Tuple[np.ndarray, np.ndarray]:
-    """
-    Extract Total Ion Chromatogram from CDF data.
-
-    Uses the total_intensity field which is already calculated in the CDF file.
-    """
-    try:
-        # CDF files typically have total_intensity already calculated
-        times = cdf_data.scan_time
-        intensities = cdf_data.total_intensity
-
-        return times, intensities
-
-    except Exception as e:
-        logger.error(f"Failed to extract TIC from CDF data: {e}")
-        return np.array([]), np.array([])
-
-
 def _extract_ms_at_time_from_cdf_data(
     cdf_data: CdfFileData, target_time: float, tolerance: float = 0.1
 ) -> Tuple[np.ndarray, np.ndarray, float]:
@@ -276,18 +205,4 @@ def _extract_ms_at_time_from_cdf_data(
     except Exception as e:
         logger.error(f"Failed to extract MS at time {target_time}: {e}")
         return np.array([]), np.array([]), target_time
-
-
-def check_cdf_availability(sample_name: str) -> bool:
-    """
-    Check if the original CDF file is available for on-demand extraction.
-
-    Args:
-        sample_name: Name of the sample
-
-    Returns:
-        True if CDF file is available, False otherwise
-    """
-    cdf_path = _get_cdf_path_for_sample(sample_name)
-    return cdf_path is not None
 

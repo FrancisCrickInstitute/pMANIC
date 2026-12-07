@@ -29,8 +29,6 @@ def write(
 ) -> None:
     """
     Write the 'Abundances' sheet.
-
-    Extracted from DataExporter._export_abundances_sheet without behavior changes.
     """
     worksheet = workbook.add_worksheet("Abundances")
     verdict_formats = peak_verdict_formats(workbook)

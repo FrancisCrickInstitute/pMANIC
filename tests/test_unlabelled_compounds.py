@@ -10,7 +10,6 @@ import openpyxl
 import pandas as pd
 import pytest
 
-from manic.io.changelog_writer import generate_changelog
 from manic.io.compound_reader import read_compound
 from manic.io.compounds_import import detect_compound_list_format, import_compound_excel
 from manic.io.data_exporter import DataExporter

@@ -19,9 +19,6 @@ def write(workbook, exporter, progress_callback, start_progress: int, end_progre
     """
     Write the 'Raw Values' sheet.
 
-    This is a direct extraction of DataExporter._export_raw_values_sheet to keep
-    behavior and output identical.
-    
     Args:
         validation_data: Optional dict mapping sample_name -> {compound_name: is_valid}
     """

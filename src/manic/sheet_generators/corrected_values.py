@@ -18,8 +18,6 @@ logger = logging.getLogger(__name__)
 def write(workbook, exporter, progress_callback, start_progress: int, end_progress: int, *, provider=None, validation_data=None, tr_summaries=None) -> None:
     """
     Write the 'Corrected Values' sheet.
-
-    Extracted from DataExporter._export_corrected_values_sheet without changes in behavior.
     """
     worksheet = workbook.add_worksheet('Corrected Values')
     verdict_formats = peak_verdict_formats(workbook)

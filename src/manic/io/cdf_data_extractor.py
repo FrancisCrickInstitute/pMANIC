@@ -1,7 +1,7 @@
 """
-On-demand CDF data extraction for TIC and MS data.
+On-demand CDF data extraction for MS data.
 
-This module provides functions to extract TIC and MS data from CDF files
+This module provides functions to extract MS data from CDF files
 only when needed (e.g., when detailed view is opened), improving import performance.
 """
 

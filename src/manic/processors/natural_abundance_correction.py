@@ -100,8 +100,7 @@ class NaturalAbundanceCorrector:
         """
         Initialize corrector with natural abundance constants and empty cache.
 
-        The matrix cache will be populated on-demand during correction operations
-        and should be explicitly cleared after batch processing to manage memory.
+        The matrix cache will be populated on-demand during correction operations.
         """
         self.abundances = NaturalAbundances()
 

@@ -4,7 +4,6 @@ import sqlite3
 import zlib
 
 import numpy as np
-import pytest
 
 from manic.models import database
 

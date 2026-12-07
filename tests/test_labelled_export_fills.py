@@ -2,7 +2,6 @@ import zlib
 
 import numpy as np
 import openpyxl
-import pytest
 
 from manic.io.data_exporter import DataExporter
 from manic.models import database

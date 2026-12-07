@@ -17,7 +17,6 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional
 
-import numpy as np
 import xlsxwriter
 
 from manic.constants import DEFAULT_MASS_TOLERANCE, DEFAULT_MIN_PEAK_HEIGHT_RATIO
@@ -214,16 +213,6 @@ class DataExporter:
                 )
 
         return validation_data
-
-    def _integrate_peak(
-        self, intensity_data: np.ndarray, time_data: Optional[np.ndarray] = None
-    ) -> float:
-        """Delegates to processors.integration.integrate_peak (backward-compatible stub)."""
-        from manic.processors.integration import integrate_peak
-
-        return integrate_peak(
-            intensity_data, time_data, use_legacy=self.use_legacy_integration
-        )
 
     def _generate_changelog(self, export_filepath: str) -> None:
         """Delegate changelog generation to a separate module."""
@@ -506,66 +495,6 @@ class DataExporter:
                 pass
             raise
 
-    def _export_raw_values_sheet(
-        self, workbook, progress_callback, start_progress, end_progress
-    ):
-        """
-        Export Raw Values sheet - direct instrument signals (uncorrected peak areas).
-        """
-        from manic.sheet_generators import raw_values as _sheet_raw
-
-        return _sheet_raw.write(
-            workbook, self, progress_callback, start_progress, end_progress
-        )
-
-    def _export_corrected_values_sheet(
-        self, workbook, progress_callback, start_progress, end_progress
-    ):
-        """
-        Export Corrected Values sheet - natural isotope abundance corrected signals.
-        """
-        from manic.sheet_generators import corrected_values as _sheet_corrected
-
-        return _sheet_corrected.write(
-            workbook, self, progress_callback, start_progress, end_progress
-        )
-
-    def _export_isotope_ratios_sheet(
-        self, workbook, progress_callback, start_progress, end_progress
-    ):
-        """
-        Export Isotope Ratios sheet - normalized corrected values (sum to 1.0).
-        """
-        from manic.sheet_generators import isotope_ratios as _sheet_iso
-
-        return _sheet_iso.write(
-            workbook, self, progress_callback, start_progress, end_progress
-        )
-
-    def _export_abundances_sheet(
-        self, workbook, progress_callback, start_progress, end_progress
-    ):
-        """
-        Export Abundances sheet - absolute metabolite concentrations.
-        """
-        from manic.sheet_generators import abundances as _sheet_abund
-
-        return _sheet_abund.write(
-            workbook, self, progress_callback, start_progress, end_progress
-        )
-
-    def _export_label_incorporation_sheet(
-        self, workbook, progress_callback, start_progress, end_progress
-    ):
-        """
-        Export % Label Incorporation sheet - percentage of experimental label incorporation.
-        """
-        from manic.sheet_generators import label_incorporation as _sheet_label
-
-        return _sheet_label.write(
-            workbook, self, progress_callback, start_progress, end_progress
-        )
-
     def _calculate_background_ratios(self, compounds) -> Dict[str, float]:
         """Delegate to provider for cached background ratio calculation."""
         return self._provider.get_background_ratios(compounds)
@@ -585,36 +514,6 @@ class DataExporter:
             internal_standard_isotope_index=self.internal_standard_reference_isotope,
             assumed=assumed,
         )
-
-    def _calculate_peak_areas(
-        self,
-        time_data: np.ndarray,
-        intensity_data: np.ndarray,
-        label_atoms: int,
-        retention_time: Optional[float] = None,
-        loffset: Optional[float] = None,
-        roffset: Optional[float] = None,
-    ) -> List[float]:
-        """Delegates to processors.integration.calculate_peak_areas (backward-compatible stub)."""
-        from manic.processors.integration import calculate_peak_areas as _calc
-
-        return _calc(
-            time_data,
-            intensity_data,
-            label_atoms,
-            retention_time,
-            loffset,
-            roffset,
-            use_legacy=self.use_legacy_integration,
-        )
-
-    def _get_total_sample_count(self) -> int:
-        """Get total number of active samples for progress calculation."""
-        return self._provider.get_total_sample_count()
-
-    def _load_bulk_sample_data(self) -> Dict[str, Dict[str, List[float]]]:
-        """Load bulk sample data using provider for caching."""
-        return self._provider.load_bulk_sample_data()
 
     def _get_sample_raw_data(self, sample_name: str) -> Dict[str, List[float]]:
         """

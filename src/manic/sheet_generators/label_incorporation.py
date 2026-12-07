@@ -18,8 +18,6 @@ logger = logging.getLogger(__name__)
 def write(workbook, exporter, progress_callback, start_progress: int, end_progress: int, *, provider=None, validation_data=None, tr_summaries=None) -> None:
     """
     Write the '% Label Incorporation' sheet.
-
-    Extracted from DataExporter._export_label_incorporation_sheet.
     """
     worksheet = workbook.add_worksheet('% Label Incorporation')
     verdict_formats = peak_verdict_formats(workbook)

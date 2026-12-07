@@ -111,12 +111,6 @@ class NaturalAbundanceCorrector:
         # Memory impact: ~1-10KB per unique compound formula combination
         self._matrix_cache = {}
 
-        # Performance monitoring counters (optimization fallback removed; always 0)
-        self._cache_hits = 0
-        self._cache_misses = 0
-        self._direct_solves = 0
-        self._optimization_fallbacks = 0
-
     def parse_formula(self, formula: str) -> Dict[str, int]:
         """
         Parse molecular formula string into element counts.
@@ -250,11 +244,7 @@ class NaturalAbundanceCorrector:
 
         # Check cache first
         if cache_key in self._matrix_cache:
-            self._cache_hits += 1
             return self._matrix_cache[cache_key]
-
-        # Cache miss - compute new matrix
-        self._cache_misses += 1
 
         # Validate against the base formula. Derivatisation adds carbons that
         # cannot carry label and drops elements it does not know about.
@@ -283,52 +273,6 @@ class NaturalAbundanceCorrector:
                 f"Correction matrix is ill-conditioned (condition number {condition_number:.2e})"
             )
         return condition_number
-
-    def clear_cache(self):
-        """
-        Explicitly clear the correction matrix cache to free memory.
-
-        This method should be called after batch processing operations to prevent
-        memory accumulation in long-running applications. The cache will be
-        automatically repopulated on subsequent correction operations.
-
-        Memory Impact:
-        - Frees: ~1-10KB per cached compound formula
-        - Typical datasets: Frees 10KB - 1MB total
-        - Negligible compared to mass spectrometry data files (500MB - 2GB)
-
-        Performance Impact:
-        - Next correction operation will incur cache miss penalty
-        - Matrix recomputation cost: ~1-10ms per unique compound
-        - Amortized over multiple samples: minimal impact
-        """
-        cache_size = len(self._matrix_cache)
-        self._matrix_cache.clear()
-
-        if cache_size > 0:
-            logger.debug(f"Cleared correction matrix cache ({cache_size} entries)")
-
-    def get_cache_statistics(self) -> dict:
-        """
-        Return cache performance statistics for monitoring and optimization.
-
-        Returns:
-            dict: Performance metrics including cache hit rates and algorithm usage
-        """
-        total_requests = self._cache_hits + self._cache_misses
-        hit_rate = (
-            (self._cache_hits / total_requests * 100) if total_requests > 0 else 0
-        )
-
-        return {
-            "cache_entries": len(self._matrix_cache),
-            "cache_hits": self._cache_hits,
-            "cache_misses": self._cache_misses,
-            "hit_rate_percent": hit_rate,
-            "direct_solves": self._direct_solves,
-            "optimization_fallbacks": self._optimization_fallbacks,
-            "total_corrections": self._direct_solves + self._optimization_fallbacks,
-        }
 
     def validate_formula(self, formula: str, label_element: str, label_atoms: int) -> None:
         elements = self.parse_formula(formula)
@@ -519,12 +463,7 @@ class NaturalAbundanceCorrector:
             )
 
         # Perform correction
-        corrected_2d = self._correct_vectorized_direct(
-            intensity_2d, correction_matrix
-        )
-
-        self._direct_solves += 1
-        return corrected_2d
+        return self._correct_vectorized_direct(intensity_2d, correction_matrix)
 
     def correct_areas(
         self,

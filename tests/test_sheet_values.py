@@ -1,8 +1,6 @@
-import zlib
 from io import BytesIO
 from types import SimpleNamespace
 
-import numpy as np
 import pytest
 import xlsxwriter
 from openpyxl import load_workbook

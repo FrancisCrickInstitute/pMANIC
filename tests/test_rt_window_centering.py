@@ -8,8 +8,7 @@ import pytest
 
 from PySide6.QtWidgets import QLineEdit
 
-from manic.io.compound_reader import read_compound, read_compound_with_session
-from manic.io.eic_reader import read_eics_batch
+from manic.io.compound_reader import read_compound_with_session
 from manic.io.eic_importer import _compress, regenerate_compound_eics
 from manic.models import database
 from manic.models.session_activity import PendingRegeneration, SessionActivityService

@@ -18,8 +18,6 @@ logger = logging.getLogger(__name__)
 def write(workbook, exporter, progress_callback, start_progress: int, end_progress: int, *, provider=None, validation_data=None, tr_summaries=None) -> None:
     """
     Write the 'Isotope Ratio' sheet (normalized corrected values that sum to 1.0).
-
-    Extracted from DataExporter._export_isotope_ratios_sheet.
     """
     worksheet = workbook.add_worksheet('Isotope Ratio')
     verdict_formats = peak_verdict_formats(workbook)

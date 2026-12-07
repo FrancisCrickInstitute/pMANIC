@@ -14,7 +14,7 @@ import sqlite3
 import statistics
 from contextlib import nullcontext
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import List
 
 from manic.models.database import get_connection
 
@@ -264,129 +264,6 @@ class SessionActivityService:
             logger.error(
                 f"Failed to update session data for compound '{compound_name}': {e}"
             )
-            raise
-
-    @staticmethod
-    def get_session_data(compound_name: str, sample_name: str) -> Optional[SessionData]:
-        """
-        Retrieve session activity data for a specific compound-sample combination.
-        
-        Args:
-            compound_name: Name of the compound
-            sample_name: Name of the sample
-            
-        Returns:
-            SessionData object if found, None otherwise
-            
-        Raises:
-            sqlite3.Error: If database query fails
-        """
-        if not compound_name or not sample_name:
-            return None
-        
-        query_sql = """
-            SELECT compound_name, sample_name, retention_time, loffset, roffset, sample_deleted
-            FROM session_activity 
-            WHERE compound_name = ? AND sample_name = ? AND sample_deleted = 0
-            LIMIT 1
-        """
-        
-        try:
-            with get_connection() as conn:
-                row = conn.execute(query_sql, (compound_name, sample_name)).fetchone()
-                
-                if row is None:
-                    return None
-                
-                return SessionData(
-                    compound_name=row["compound_name"],
-                    sample_name=row["sample_name"],
-                    retention_time=row["retention_time"],
-                    loffset=row["loffset"],
-                    roffset=row["roffset"],
-                    sample_deleted=bool(row["sample_deleted"])
-                )
-                
-        except Exception as e:
-            logger.error(
-                f"Failed to retrieve session data for '{compound_name}' "
-                f"in sample '{sample_name}': {e}"
-            )
-            return None
-
-    @staticmethod
-    def has_session_data(compound_name: str, sample_name: str) -> bool:
-        """
-        Check if session activity data exists for a compound-sample combination.
-        
-        Args:
-            compound_name: Name of the compound
-            sample_name: Name of the sample
-            
-        Returns:
-            True if session data exists, False otherwise
-        """
-        return SessionActivityService.get_session_data(compound_name, sample_name) is not None
-
-    @staticmethod
-    def get_samples_with_session_data(compound_name: str) -> List[str]:
-        """
-        Get list of sample names that have session data for a specific compound.
-        
-        Args:
-            compound_name: Name of the compound
-            
-        Returns:
-            List of sample names with session data
-        """
-        if not compound_name:
-            return []
-        
-        query_sql = """
-            SELECT DISTINCT sample_name
-            FROM session_activity 
-            WHERE compound_name = ? AND sample_deleted = 0
-            ORDER BY sample_name
-        """
-        
-        try:
-            with get_connection() as conn:
-                rows = conn.execute(query_sql, (compound_name,)).fetchall()
-                return [row["sample_name"] for row in rows]
-                
-        except Exception as e:
-            logger.error(
-                f"Failed to retrieve samples with session data for '{compound_name}': {e}"
-            )
-            return []
-
-    @staticmethod
-    def clear_session_data(compound_name: Optional[str] = None) -> None:
-        """
-        Clear session activity data.
-        
-        Args:
-            compound_name: If provided, clear data only for this compound.
-                          If None, clear all session data.
-        """
-        if compound_name:
-            delete_sql = "DELETE FROM session_activity WHERE compound_name = ?"
-            params = (compound_name,)
-            logger.info(f"Clearing session data for compound '{compound_name}'")
-        else:
-            delete_sql = "DELETE FROM session_activity"
-            params = ()
-            logger.info("Clearing all session data")
-        
-        try:
-            with get_connection() as conn:
-                result = conn.execute(delete_sql, params)
-                deleted_count = result.rowcount
-                
-                logger.info(f"Cleared {deleted_count} session activity records")
-                
-        except Exception as e:
-            logger.error(f"Failed to clear session data: {e}")
             raise
 
     @staticmethod

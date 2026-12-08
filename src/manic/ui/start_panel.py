@@ -34,6 +34,7 @@ class StartPanel(QWidget):
     new_session_requested = Signal()
     documentation_requested = Signal()
     process_external_requested = Signal()
+    demo_dataset_requested = Signal()
 
     def __init__(self, labelled: bool = True, parent=None):
         super().__init__(parent)
@@ -75,6 +76,11 @@ class StartPanel(QWidget):
         self._recent_box = QVBoxLayout()
         self._recent_box.setSpacing(2)
         layout.addLayout(self._recent_box)
+        self._demo_space = QWidget()
+        self._demo_space.setFixedHeight(20)
+        layout.addWidget(self._demo_space)
+        self._demo_link = _footer_link("Try demo dataset", self.demo_dataset_requested)
+        layout.addWidget(self._demo_link, 0, Qt.AlignmentFlag.AlignHCenter)
 
         zone.addWidget(column, 0, Qt.AlignmentFlag.AlignHCenter)
         zone.addStretch(3)
@@ -168,6 +174,9 @@ class StartPanel(QWidget):
         has_recent = bool(paths)
         self._recent_space.setVisible(has_recent)
         self._recent_heading.setVisible(has_recent)
+        show_demo = self._compounds_next and not has_recent and enabled
+        self._demo_space.setVisible(show_demo)
+        self._demo_link.setVisible(show_demo)
 
     def _primary_clicked(self) -> None:
         if self._compounds_next:

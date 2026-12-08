@@ -34,7 +34,20 @@ Prepare an Excel (`.xlsx`, `.xls`) or CSV (`.csv`) file containing the columns l
 | `int_std_amount` | Amount of internal standard added to samples |
 | `mmfiles` | Pattern to identify MM files (standard mixture). Supports wildcards like `*MM*` |
 
-> **Tip:** To see a working template, download the `example_compound_list.xls` file from the repository.
+> **Tip.** Choose **File → Save Compound List Template...** to write a ready-to-edit `.xlsx` template with every required column and example rows for the current mode.
+
+**Try the built-in demo dataset**
+
+To explore MANIC without your own CDF files, choose **File → Load Demo Dataset** in an empty session (or click **Try demo dataset** on the start screen when you have no recent files). MANIC writes four small synthetic CDF files (`Demo_MM_01`, `Demo_Control_01`, `Demo_Treated_01`, `Demo_Treated_02`) and a matching compound list into its local cache folder, then imports them through the standard workflow without adding them to **Open Recent**.
+
+In **Labelled** mode the demo includes four synthetic compounds so you can test every core feature.
+
+* **Demo standard (Norvaline)** acts as the internal standard. Select it in **Check your data setup** to enable calibrated abundances and threshold checks.
+* **Demo Lactate** shows clean unlabelled controls and M+3-labelled treated samples.
+* **Demo Glycine (doublet)** has an overlapping neighbour peak to demonstrate chromatographic peak deconvolution.
+* **Demo Succinate (low peak)** drops below the 0.5% threshold in `Demo_Treated_02`, raising a **Below threshold** badge for keyboard review.
+
+Every sample and compound carries "Demo" in its name so synthetic data stays obvious in plots and exported workbooks. The demo is a walkthrough fixture only and is not a validation benchmark for natural-abundance correction. If you already loaded data in the current session, clear the session or start a new one before loading the demo.
 
 **Procedure**
 

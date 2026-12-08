@@ -366,6 +366,14 @@ class MainWindow(QMainWindow):
         self.open_recent_menu.aboutToShow.connect(self._rebuild_open_recent_menu)
         self._rebuild_open_recent_menu()
 
+        self.load_demo_action = QAction("Load Demo Dataset", self)
+        self.load_demo_action.triggered.connect(self.load_demo_dataset)
+        file_menu.addAction(self.load_demo_action)
+
+        self.save_template_action = QAction("Save Compound List Template...", self)
+        self.save_template_action.triggered.connect(self.save_compound_list_template)
+        file_menu.addAction(self.save_template_action)
+
         file_menu.addSeparator()
 
         self.export_method_action = QAction("Export Session...", self)
@@ -514,6 +522,9 @@ class MainWindow(QMainWindow):
         )
         self.start_panel.process_external_requested.connect(
             self.update_old_data_action.trigger
+        )
+        self.start_panel.demo_dataset_requested.connect(
+            self.load_demo_action.trigger
         )
         self.installEventFilter(self.start_panel)
         self._refresh_shell()
@@ -1070,6 +1081,18 @@ class MainWindow(QMainWindow):
             not self.compound_data_loaded and not export_running
         )
 
+        can_load_demo = not self.compound_data_loaded and not export_running
+        self.load_demo_action.setEnabled(can_load_demo)
+        self.load_demo_action.setToolTip(
+            ""
+            if can_load_demo
+            else (
+                "Wait for the current export to finish"
+                if export_running
+                else "Start a new session or clear the current one first"
+            )
+        )
+
         self.load_cdf_action.setEnabled(
             self.compound_data_loaded
             and not self.cdf_data_loaded
@@ -1271,7 +1294,7 @@ class MainWindow(QMainWindow):
             return
         self._load_compound_list_from(file_path)
 
-    def _load_compound_list_from(self, path: str) -> None:
+    def _load_compound_list_from(self, path: str, *, remember: bool = True) -> None:
         if not self.load_compound_action.isEnabled():
             return
         from manic.io.compounds_import import (
@@ -1295,8 +1318,9 @@ class MainWindow(QMainWindow):
                 self.new_analysis_session(preset_mode=detected_mode)
             return
 
-        self._recent_compounds.add(path)
-        self.open_recent_menu.setEnabled(True)
+        if remember:
+            self._recent_compounds.add(path)
+            self.open_recent_menu.setEnabled(True)
         try:
             import_compound_excel(
                 path,
@@ -1394,13 +1418,14 @@ class MainWindow(QMainWindow):
             return
         self._load_cdf_folder(directory)
 
-    def _load_cdf_folder(self, path: str):
+    def _load_cdf_folder(self, path: str, *, remember: bool = True):
         if not self.load_cdf_action.isEnabled():
             return
         if self._background_work_running("importing CDF files"):
             return
-        self._recent_cdf.add(path)
-        self.open_recent_menu.setEnabled(True)
+        if remember:
+            self._recent_cdf.add(path)
+            self.open_recent_menu.setEnabled(True)
 
         self.progress_dialog = self._build_progress_dialog("Importing CDF data…")
         self.progress_dialog.show()
@@ -2477,6 +2502,78 @@ class MainWindow(QMainWindow):
                 f"An error occurred during export:\n{str(e)}",
             )
             msg_box.exec()
+
+    def load_demo_dataset(self) -> None:
+        """Generate and load a small synthetic demo dataset for the active mode."""
+        if not self.load_demo_action.isEnabled():
+            return
+        if self._background_work_running("loading the demo dataset"):
+            return
+        from xlsxwriter.exceptions import FileCreateError
+
+        from manic.io.demo_dataset import generate_demo_dataset
+
+        try:
+            demo = generate_demo_dataset(self.analysis_mode)
+        except (OSError, FileCreateError) as exc:
+            logger.error("Failed to create demo dataset: %s", exc)
+            self._show_message(
+                "warning",
+                "Could not create demo dataset",
+                "MANIC could not write the synthetic demo files.\n\n"
+                "Close any program (such as Excel) that has a previous demo file open and try again.",
+                str(exc),
+            )
+            return
+
+        self._load_compound_list_from(str(demo.compound_list), remember=False)
+        if self.compound_data_loaded:
+            self._load_cdf_folder(str(demo.directory), remember=False)
+
+    def save_compound_list_template(self) -> None:
+        """Save a starter compound-list workbook (.xlsx) for the active mode."""
+        from PySide6.QtWidgets import QFileDialog
+        from xlsxwriter.exceptions import FileCreateError
+
+        from manic.io.demo_dataset import export_compound_list_template
+
+        default_name = f"manic_{self.analysis_mode.value}_template.xlsx"
+        file_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Save Compound List Template",
+            default_name,
+            "Excel Workbook (*.xlsx);;All files (*.*)",
+        )
+        if not file_path:
+            return
+        if not file_path.lower().endswith(".xlsx"):
+            file_path += ".xlsx"
+
+        try:
+            saved = export_compound_list_template(file_path, self.analysis_mode)
+            self._show_message(
+                "information",
+                "Template Saved",
+                f"Saved a {self.analysis_mode.display_name.lower()} compound-list template to {saved.name}.",
+                "Replace the synthetic example rows with your own compounds, then open it with File > Load Compounds/Parameter List.",
+            )
+            logger.info("Compound list template saved to %s", saved)
+        except (OSError, FileCreateError) as exc:
+            logger.error("Compound list template save error: %s", exc)
+            self._show_message(
+                "warning",
+                "Could not save template",
+                "MANIC could not write the template workbook.\n\n"
+                "Close any program (such as Excel) that has that file open and try again.",
+                str(exc),
+            )
+        except Exception as exc:
+            logger.error("Compound list template save error: %s", exc)
+            self._show_message(
+                "critical",
+                "Save Error",
+                f"An error occurred while saving the template:\n{exc}",
+            )
 
     def export_compound_list(self):
         """Export active compounds to a re-importable Excel compound list."""

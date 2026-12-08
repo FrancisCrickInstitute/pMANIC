@@ -166,7 +166,7 @@ and **[Baseline Correction](docs/Reference_Baseline_Correction.md)**.
 ## Documentation
 
 ### For Users
-* **[Quick Start](docs/00_quick_start.md)** - *Mode, compound list, CDF folder, review, and export.*
+* **[Quick Start](docs/00_quick_start.md)** - *Mode, demo dataset, compound-list template, CDF folder, review, and export.*
 * **[Getting Started / User Guide](docs/01_user_guide.md)** - *The primary manual. Step-by-step instructions for import, integration, and export.*
 * **[Unlabelled Targeted Analysis](docs/Unlabelled_Targeted_Analysis.md)** - *Q and qualifier ions, compound lists, identity QC, review UI, and unlabelled exports.*
 * **[Understanding the Output](docs/Workflow_Data_Interpretation.md)** - *How to interpret the results exported in the excel workbook.*

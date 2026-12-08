@@ -150,10 +150,7 @@ The window title always shows the active mode
 
 ## 4. Compound list format
 
-Prepare an Excel (`.xlsx`, `.xls`) or CSV (`.csv`) file. Write
-`QualifierIon1` / `QualifierIon2`. `ValIon1` / `ValIon2` still import with
-no prompt. Headers are case-insensitive and ignore spaces or underscores
-(`QIon`, `q_ion`, and `quant_ion` are treated the same after normalisation).
+Prepare an Excel (`.xlsx`, `.xls`) or CSV (`.csv`) file, or choose **File → Save Compound List Template...** inside an Unlabelled session to generate a ready-to-edit `.xlsx` starter workbook with every required header and four example rows. Write `QualifierIon1` / `QualifierIon2`. `ValIon1` / `ValIon2` still import with no prompt. Headers are case-insensitive and ignore spaces or underscores (`QIon`, `q_ion`, and `quant_ion` are treated the same after normalisation).
 
 ### Columns
 
@@ -244,6 +241,8 @@ analyst.
 
 Launch MANIC (or use **File → New Analysis Session...**) and choose
 **Unlabelled**.
+
+To try unlabelled mode without your own CDF files, choose **File → Load Demo Dataset** in an empty session (or click **Try demo dataset** on the start screen when no recent files exist). MANIC generates four synthetic CDF files (`Demo_MM_01`, `Demo_Control_01`, `Demo_Treated_01`, `Demo_Treated_02`) and four synthetic compounds (`Demo standard (Norvaline)`, `Demo Lactate`, `Demo Alanine (doublet)` for deconvolution, and `Demo Succinate (QC fail)` with a failing qualifier ratio in `Demo_Treated_01` and a below-threshold peak in `Demo_Treated_02`). Choose **Demo standard (Norvaline)** in **Check your data setup** to see both calibrated abundances and Identity QC statuses.
 
 ### Step B. Load the compound list
 

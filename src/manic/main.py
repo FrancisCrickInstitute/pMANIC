@@ -35,16 +35,17 @@ def _run_smoke_test(app) -> int:
     window = None
     try:
         import tempfile
-        import zlib
 
         import netCDF4  # noqa: F401
-        import numpy as np
         import xlsxwriter  # noqa: F401
         from PySide6.QtCore import QCoreApplication, QEvent, QSize
         from PySide6.QtGui import QIcon, QImageReader
 
-        from manic.io import cdf_reader, compounds_import  # noqa: F401
+        from manic.io import cdf_reader  # noqa: F401
+        from manic.io.compounds_import import import_compound_excel
         from manic.io.data_exporter import DataExporter
+        from manic.io.demo_dataset import generate_demo_dataset
+        from manic.io.eic_importer import import_eics
         from manic.models import database as db_module
         from manic.models.analysis import AnalysisContext, AnalysisMode
         from manic.processors import rust_fitter
@@ -86,27 +87,14 @@ def _run_smoke_test(app) -> int:
                 apply_color_scheme(app, dark=True)
                 apply_color_scheme(app, dark=False)
 
-                time = np.linspace(4.5, 5.5, 81, dtype=np.float64)
-                peak = 1000.0 * np.exp(-0.5 * ((time - 5.0) / 0.04) ** 2)
-                y = np.vstack([peak, 0.2 * peak, 0.05 * peak]).astype(np.float64)
-                with database.get_connection() as conn:
-                    conn.execute("INSERT INTO samples (sample_name) VALUES ('S1')")
-                    conn.execute(
-                        """
-                        INSERT INTO compounds (
-                            compound_name, retention_time, loffset, roffset, mass0,
-                            label_atoms, formula, deconvolution_level, baseline_correction
-                        ) VALUES ('Alanine', 5.0, 0.15, 0.15, 116.1, 2, 'C3H7NO2', '4', 1)
-                        """
-                    )
-                    conn.execute(
-                        "INSERT INTO eic (sample_name, compound_name, x_axis, y_axis, rt_window) "
-                        "VALUES ('S1', 'Alanine', ?, ?, 0.5)",
-                        (zlib.compress(time.tobytes()), zlib.compress(y.tobytes())),
-                    )
+                demo = generate_demo_dataset(AnalysisMode.LABELLED, tmp / "demo")
+                import_compound_excel(demo.compound_list, analysis_mode=AnalysisMode.LABELLED)
+                imported_eics = import_eics(demo.directory)
+                assert imported_eics > 0, "Smoke test demo import produced no EICs"
 
                 out_xlsx = tmp / "smoke.xlsx"
                 exporter = DataExporter(AnalysisMode.LABELLED)
+                exporter.set_internal_standard("Demo standard (Norvaline)")
                 assert exporter.export_to_excel(str(out_xlsx)), "Smoke export returned False"
                 assert out_xlsx.is_file(), "Smoke export workbook missing"
                 changelogs = list(tmp.glob("changelog_*.md"))

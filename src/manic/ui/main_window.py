@@ -1077,20 +1077,12 @@ class MainWindow(QMainWindow):
         """Update menu item enabled/disabled states based on current data state."""
         export_running = self._running_background_thread() == "_export_thread"
 
-        self.load_compound_action.setEnabled(
-            not self.compound_data_loaded and not export_running
-        )
-
-        can_load_demo = not self.compound_data_loaded and not export_running
-        self.load_demo_action.setEnabled(can_load_demo)
+        # An export only runs with compounds loaded, so the tooltip need not mention it.
+        can_load_compounds = not self.compound_data_loaded and not export_running
+        self.load_compound_action.setEnabled(can_load_compounds)
+        self.load_demo_action.setEnabled(can_load_compounds)
         self.load_demo_action.setToolTip(
-            ""
-            if can_load_demo
-            else (
-                "Wait for the current export to finish"
-                if export_running
-                else "Start a new session or clear the current one first"
-            )
+            "" if can_load_compounds else "Start a new session or clear the current one first"
         )
 
         self.load_cdf_action.setEnabled(
@@ -2566,13 +2558,6 @@ class MainWindow(QMainWindow):
                 "MANIC could not write the template workbook.\n\n"
                 "Close any program (such as Excel) that has that file open and try again.",
                 str(exc),
-            )
-        except Exception as exc:
-            logger.error("Compound list template save error: %s", exc)
-            self._show_message(
-                "critical",
-                "Save Error",
-                f"An error occurred while saving the template:\n{exc}",
             )
 
     def export_compound_list(self):

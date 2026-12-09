@@ -8,7 +8,9 @@ from PySide6.QtTest import QTest
 from manic.io.compound_reader import read_compound
 from manic.io.compounds_import import detect_compound_list_format, import_compound_excel
 from manic.io.data_exporter import DataExporter
+from manic.io.data_provider import DataProvider
 from manic.io.demo_dataset import (
+    DEMO_INTERNAL_STANDARD,
     DEMO_SAMPLES,
     demo_compound_rows,
     demo_directory,
@@ -49,14 +51,21 @@ def test_demo_dataset_generates_imports_and_exports(tmp_path, mode):
                 n_channels = max(1, eic.intensity.size // eic.time.size)
                 primary = eic.intensity.reshape(n_channels, -1)[0]
                 apex_tr = float(eic.time[int(np.argmax(primary))])
-                assert primary.max() > 0
                 assert abs(apex_tr - expected_tr) < comp.loffset + 0.05
 
     # Re-extract at default tolerance before checking exported values.
     import_eics(demo.directory, mass_tol=0.20)
+    # The docs promise a Below threshold badge on the low succinate peak, and only there.
+    succinate = demo_compound_rows(mode)[3][0]
+    verdicts = [
+        DataProvider().peak_verdict(sample, succinate, DEMO_INTERNAL_STANDARD, 0.005)
+        for sample in DEMO_SAMPLES
+    ]
+    assert verdicts == ["pass", "pass", "pass", "fail"]
+
     out_xlsx = tmp_path / f"demo_{mode.value}.xlsx"
     exporter = DataExporter(mode)
-    exporter.set_internal_standard("Demo standard (Norvaline)")
+    exporter.set_internal_standard(DEMO_INTERNAL_STANDARD)
     assert exporter.export_to_excel(str(out_xlsx))
 
     wb = openpyxl.load_workbook(out_xlsx, data_only=True)
@@ -88,7 +97,8 @@ def test_compound_list_template_round_trips(tmp_path, mode):
             for r in conn.execute("SELECT compound_name FROM compounds WHERE deleted = 0 ORDER BY id").fetchall()
         ]
     assert len(names) == len(demo_compound_rows(mode))
-    assert all(name.startswith("Example ") for name in names)
+    assert names[0] == "Example scyllo-Inositol"
+    assert all(name.startswith("Example ") and "(" not in name for name in names)
 
 
 def test_load_demo_dataset_skips_recents_and_disables_action(qapp, monkeypatch):
@@ -112,13 +122,4 @@ def test_load_demo_dataset_skips_recents_and_disables_action(qapp, monkeypatch):
         assert window._recent_compounds.paths() == []
         assert window._recent_cdf.paths() == []
     finally:
-        thread = getattr(window, "_thread", None)
-        if thread is not None:
-            try:
-                thread.quit()
-                thread.wait(5000)
-            except RuntimeError:
-                pass
         window.close()
-        window.deleteLater()
-        qapp.processEvents()

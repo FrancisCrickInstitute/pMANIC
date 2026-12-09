@@ -44,7 +44,7 @@ def _run_smoke_test(app) -> int:
         from manic.io import cdf_reader  # noqa: F401
         from manic.io.compounds_import import import_compound_excel
         from manic.io.data_exporter import DataExporter
-        from manic.io.demo_dataset import generate_demo_dataset
+        from manic.io.demo_dataset import DEMO_INTERNAL_STANDARD, generate_demo_dataset
         from manic.io.eic_importer import import_eics
         from manic.models import database as db_module
         from manic.models.analysis import AnalysisContext, AnalysisMode
@@ -87,14 +87,14 @@ def _run_smoke_test(app) -> int:
                 apply_color_scheme(app, dark=True)
                 apply_color_scheme(app, dark=False)
 
-                demo = generate_demo_dataset(AnalysisMode.LABELLED, tmp / "demo")
+                demo = generate_demo_dataset(AnalysisMode.LABELLED)
                 import_compound_excel(demo.compound_list, analysis_mode=AnalysisMode.LABELLED)
                 imported_eics = import_eics(demo.directory)
                 assert imported_eics > 0, "Smoke test demo import produced no EICs"
 
                 out_xlsx = tmp / "smoke.xlsx"
                 exporter = DataExporter(AnalysisMode.LABELLED)
-                exporter.set_internal_standard("Demo standard (Norvaline)")
+                exporter.set_internal_standard(DEMO_INTERNAL_STANDARD)
                 assert exporter.export_to_excel(str(out_xlsx)), "Smoke export returned False"
                 assert out_xlsx.is_file(), "Smoke export workbook missing"
                 changelogs = list(tmp.glob("changelog_*.md"))

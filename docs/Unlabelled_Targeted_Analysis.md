@@ -242,7 +242,7 @@ analyst.
 Launch MANIC (or use **File → New Analysis Session...**) and choose
 **Unlabelled**.
 
-To try unlabelled mode without your own CDF files, choose **File → Load Demo Dataset** in an empty session (or click **Try demo dataset** on the start screen when no recent files exist). MANIC generates four synthetic CDF files (`Demo_MM_01`, `Demo_Control_01`, `Demo_Treated_01`, `Demo_Treated_02`) and four synthetic compounds (`Demo standard (Norvaline)`, `Demo Lactate`, `Demo Alanine (doublet)` for deconvolution, and `Demo Succinate (QC fail)` with a failing qualifier ratio in `Demo_Treated_01` and a below-threshold peak in `Demo_Treated_02`). Choose **Demo standard (Norvaline)** in **Check your data setup** to see both calibrated abundances and Identity QC statuses.
+To try unlabelled mode without your own CDF files, choose **File → Load Demo Dataset** in an empty session (or click **Try demo dataset** on the start screen when no recent files exist). MANIC generates four synthetic CDF files (`Demo_MM_01`, `Demo_Control_01`, `Demo_Treated_01`, `Demo_Treated_02`) and four synthetic compounds (`Demo scyllo-Inositol (standard)`, `Demo Lactate`, `Demo Alanine (doublet)` for deconvolution, and `Demo Succinate (QC fail)` with a failing qualifier ratio in `Demo_Treated_01` and a below-threshold peak in `Demo_Treated_02`). Choose **Demo scyllo-Inositol (standard)** in **Check your data setup** to see both calibrated abundances and Identity QC statuses.
 
 ### Step B. Load the compound list
 

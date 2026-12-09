@@ -42,7 +42,7 @@ To explore MANIC without your own CDF files, choose **File → Load Demo Dataset
 
 In **Labelled** mode the demo includes four synthetic compounds so you can test every core feature.
 
-* **Demo standard (Norvaline)** acts as the internal standard. Select it in **Check your data setup** to enable calibrated abundances and threshold checks.
+* **Demo scyllo-Inositol (standard)** acts as the internal standard. Select it in **Check your data setup** to enable calibrated abundances and threshold checks.
 * **Demo Lactate** shows clean unlabelled controls and M+3-labelled treated samples.
 * **Demo Glycine (doublet)** has an overlapping neighbour peak to demonstrate chromatographic peak deconvolution.
 * **Demo Succinate (low peak)** drops below the 0.5% threshold in `Demo_Treated_02`, raising a **Below threshold** badge for keyboard review.

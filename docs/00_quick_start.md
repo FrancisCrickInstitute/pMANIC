@@ -12,7 +12,7 @@
 
 ## Try the built-in demo
 
-If you have no CDF files to hand, choose **File → Load Demo Dataset** (or click **Try demo dataset** on an empty start screen with no recent files). MANIC generates a small four-sample, four-compound synthetic dataset for the active mode and loads it through the normal import flow. Every sample and compound includes "Demo" in its name so synthetic data cannot be confused with real lab runs. Choose **Demo standard (Norvaline)** as the internal standard in **Check your data setup** to see calibrated abundances and Below-threshold review badges.
+If you have no CDF files to hand, choose **File → Load Demo Dataset** (or click **Try demo dataset** on an empty start screen with no recent files). MANIC generates a small four-sample, four-compound synthetic dataset for the active mode and loads it through the normal import flow. Every sample and compound includes "Demo" in its name so synthetic data cannot be confused with real lab runs. Choose **Demo scyllo-Inositol (standard)** as the internal standard in **Check your data setup** to see calibrated abundances and Below-threshold review badges.
 
 ![The plot grid after review: one peak Accepted, one Marked bad](_assets/screenshots/review_selected.png)
 

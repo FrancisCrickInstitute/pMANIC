@@ -3,12 +3,16 @@
 ![Choose Analysis Mode dialog](_assets/screenshots/mode_chooser.png)
 
 1. In **Choose Analysis Mode**, click **Labelled** or **Unlabelled**. The mode is fixed for the session.
-2. Choose **File → Load Compounds/Parameter List** and select your spreadsheet.
+2. Choose **File → Load Compounds/Parameter List** and select your spreadsheet. Need a starter file? Choose **File → Save Compound List Template...** to write an `.xlsx` template for the current mode.
 3. Choose **File → Load Raw Data (CDF)** and select the folder of ANDI/AIA NetCDF files.
 4. In **Check your data setup**, confirm the internal standard and the matched MM files (standard mixture). Click **Continue**, or **Apply** if you picked a different internal standard. To fix an MM pattern, see [Configure Internal Standard](01_user_guide.md#step-3-configure-internal-standard).
 5. Select a compound and check each sample's plot.
 6. For a plot with a **Below threshold** badge, click it, then press **A** to accept the peak or **B** to mark it bad. The **Review** menu and the plot's right-click menu hold the same commands. See [Review Integration](01_user_guide.md#step-4-review-integration).
 7. Choose **File → Export Data...**, confirm the integration method and save the workbook. [Export Results](01_user_guide.md#step-5-export-results) explains the options.
+
+## Try the built-in demo
+
+If you have no CDF files to hand, choose **File → Load Demo Dataset** (or click **Try demo dataset** on an empty start screen with no recent files). MANIC generates a small four-sample, four-compound synthetic dataset for the active mode and loads it through the normal import flow. Every sample and compound includes "Demo" in its name so synthetic data cannot be confused with real lab runs. Choose **Demo scyllo-Inositol (standard)** as the internal standard in **Check your data setup** to see calibrated abundances and Below-threshold review badges.
 
 ![The plot grid after review: one peak Accepted, one Marked bad](_assets/screenshots/review_selected.png)
 

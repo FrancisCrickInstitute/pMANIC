@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -127,6 +128,28 @@ def _unlabelled_row(
     )
 
 
+def write_compound_list_workbook(
+    filepath: str | Path,
+    headers: Sequence[str],
+    rows: Sequence[Sequence],
+) -> Path:
+    """Write a compound-list .xlsx workbook, removing any truncated file on error."""
+    path = Path(filepath)
+    try:
+        with xlsxwriter.Workbook(str(path)) as workbook:
+            worksheet = workbook.add_worksheet("Compounds")
+            for col, header in enumerate(headers):
+                worksheet.write_string(0, col, header)
+            for row_idx, values in enumerate(rows, start=1):
+                for col, value in enumerate(values):
+                    _write_cell(worksheet, row_idx, col, value)
+    except Exception:
+        # The workbook still closes on an error, so remove the truncated file it wrote.
+        path.unlink(missing_ok=True)
+        raise
+    return path
+
+
 def export_compound_list(
     filepath: str | Path,
     analysis_mode: AnalysisMode | str = AnalysisMode.LABELLED,
@@ -184,18 +207,7 @@ def export_compound_list(
         else:
             rows_to_write.append(_labelled_row(comp, summary))
 
-    try:
-        with xlsxwriter.Workbook(str(path)) as workbook:
-            worksheet = workbook.add_worksheet("Compounds")
-            for col, header in enumerate(headers):
-                worksheet.write_string(0, col, header)
-            for row_idx, values in enumerate(rows_to_write, start=1):
-                for col, value in enumerate(values):
-                    _write_cell(worksheet, row_idx, col, value)
-    except Exception:
-        # The workbook still closes on an error, so remove the truncated file it wrote.
-        path.unlink(missing_ok=True)
-        raise
+    write_compound_list_workbook(path, headers, rows_to_write)
 
     return CompoundListExportResult(
         filepath=path,

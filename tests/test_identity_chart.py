@@ -6,13 +6,17 @@ from PySide6.QtWidgets import (
 from shiboken6 import isValid
 
 from manic.models.analysis import IonChannel, IonRole
+from manic.ui.colors import QUALIFIER_PASS_TINT, QUALIFIER_STATUS_COLORS
+from manic.ui.identity_chart import STATUS_MARKS, add_identity_grid
 from manic.ui.targeted_qc_widget import TargetedQcWidget
 from manic.validation.unlabelled_identity import (
     IdentityAssessmentSet,
     IdentityQcResult,
     IdentitySampleAssessment,
     IdentityStatus,
+    QualifierAssessment,
     QualifierRatioResult,
+    QualifierStatus,
     qualifier_pair,
 )
 
@@ -146,3 +150,40 @@ def test_identity_popup_row_selects_the_sample_through_the_qc_widget(qapp):
         widget.deleteLater()
 
 
+def test_identity_grid_scales_linearly_and_stacks_each_column_status(qapp):
+    from PySide6.QtCharts import QChart
+
+    statuses = tuple(STATUS_MARKS)
+    samples = [
+        IdentitySampleAssessment(
+            f"Sample_{i:02d}",
+            None,
+            (
+                QualifierAssessment(1, statuses[i % len(statuses)], V1, None, "Qualifier 1  detail"),
+                QualifierAssessment(2, statuses[(i + 1) % len(statuses)], V2, None, "Qualifier 2  detail"),
+            ),
+            None,
+        )
+        for i in range(40)
+    ]
+
+    chart = QChart()
+    add_identity_grid(chart, samples)
+    bar_sets = chart.series()[0].barSets()
+
+    # One set per (column, status), so bar values grow linearly in sample count.
+    assert len(bar_sets) == len(statuses) * 2
+    assert sum(bs.count() for bs in bar_sets) == len(bar_sets) * len(samples)
+
+    # Walking sets in stacked order gives each row's column colours left to right.
+    for row, sample in enumerate(reversed(samples)):
+        active_colours = [bs.color().rgba() for bs in bar_sets if bs.at(row) == 1.0]
+        expected_colours = [
+            (
+                QUALIFIER_PASS_TINT
+                if q.status is QualifierStatus.VALIDATED
+                else QUALIFIER_STATUS_COLORS[q.status]
+            ).rgba()
+            for q in sample.qualifiers
+        ]
+        assert active_colours == expected_colours

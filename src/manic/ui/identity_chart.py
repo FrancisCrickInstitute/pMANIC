@@ -197,6 +197,12 @@ class IdentityGridBinding:
         return cells[column] if 0 <= column < len(cells) else None
 
 
+def _cell_colours(status: QualifierStatus) -> tuple[QColor, QColor | None]:
+    if status is QualifierStatus.VALIDATED:
+        return QUALIFIER_PASS_TINT, QUALIFIER_PASS_INK
+    return QUALIFIER_STATUS_COLORS[status], None
+
+
 def add_identity_grid(
     chart: QChart,
     samples: Sequence[IdentitySampleAssessment],
@@ -221,27 +227,38 @@ def add_identity_grid(
         return IdentityGridBinding(())
 
     display = tuple(reversed(samples))
-    count = len(display)
+    rows_cells = tuple(tuple(identity_cells(sample)) for sample in display)
+    columns = max(len(cells) for cells in rows_cells)
+    mark_font = ui_font(label_font_size)
     series = QHorizontalStackedBarSeries()
     series.setBarWidth(_BAR_WIDTH)
-    for row, sample in enumerate(display):
-        for column, qualifier in enumerate(identity_cells(sample)):
-            passed = qualifier.status is QualifierStatus.VALIDATED
-            fill = QUALIFIER_PASS_TINT if passed else QUALIFIER_STATUS_COLORS[qualifier.status]
-            ink = QUALIFIER_PASS_INK if passed else None
+    for row, cells in enumerate(rows_cells):
+        for column, qualifier in enumerate(cells):
+            fill, ink = _cell_colours(qualifier.status)
             mark = _CellMark(STATUS_MARKS[qualifier.status], fill, ink, column + 0.5, row, chart)
-            mark.setFont(ui_font(label_font_size))
+            mark.setFont(mark_font)
             mark.setZValue(10)
+    border = color("surface")
+    for column in range(columns):
+        # One set per status present in a column stacks each row's cells at [column, column + 1] in O(N) values.
+        column_statuses = [
+            cells[column].status if column < len(cells) else None
+            for cells in rows_cells
+        ]
+        present = set(column_statuses)
+        for status in STATUS_MARKS:
+            if status not in present:
+                continue
+            fill, _ = _cell_colours(status)
             bar_set = QBarSet("")
             bar_set.setColor(fill)
-            bar_set.setBorderColor(color("surface"))
-            for other_row in range(count):
-                bar_set.append(1.0 if other_row == row else 0.0)
+            bar_set.setBorderColor(border)
+            bar_set.append([1.0 if s is status else 0.0 for s in column_statuses])
             series.append(bar_set)
     chart.addSeries(series)
 
     x_axis = QValueAxis()
-    x_axis.setRange(0, max(len(identity_cells(samples[0])), 1))
+    x_axis.setRange(0, max(columns, 1))
     x_axis.setLabelsVisible(False)
     x_axis.setGridLineVisible(False)
     x_axis.setLineVisible(False)
@@ -264,7 +281,7 @@ def add_identity_grid(
     _place_cell_marks(chart)
     return IdentityGridBinding(
         tuple(
-            tuple(IdentityCell(sample.sample_name, q) for q in identity_cells(sample))
-            for sample in display
+            tuple(IdentityCell(sample.sample_name, q) for q in cells)
+            for sample, cells in zip(display, rows_cells)
         )
     )

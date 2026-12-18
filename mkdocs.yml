@@ -3,7 +3,6 @@ site_description: User guide and technical reference for MANIC, a desktop applic
 site_url: https://franciscrickinstitute.github.io/pMANIC/
 repo_url: https://github.com/FrancisCrickInstitute/pMANIC
 repo_name: FrancisCrickInstitute/pMANIC
-edit_uri: edit/main/docs/
 
 theme:
   name: material
@@ -43,14 +42,8 @@ nav:
       - Label Incorporation and Carbon Enrichment: Reference_Label_Incorporation_Carbon_Enrichment.md
 
 markdown_extensions:
-  - admonition
-  - attr_list
-  - footnotes
-  - md_in_html
-  - tables
   - toc:
       permalink: true
-  - pymdownx.details
   - pymdownx.superfences
   - pymdownx.arithmatex:
       generic: true

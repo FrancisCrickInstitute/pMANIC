@@ -125,3 +125,16 @@ Replace the single `tR` row with `tR (median)` and `tR (min to max)` rows on eve
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Raw Values | 3300 | 2980 | 30% | 1e+02% | 133 |
 | Abundances | 3003 | 2242 | 18% | 1e+02% | 928 |
+
+## 2026-12-18, #347
+
+Adjust 28Si natural abundance from 0.922297 to 0.922296 so the silicon abundance vector sums to 1.000000 instead of 1.000001. Corrected M0 of silicon-containing compounds rises by about 1.1 ppm per silicon atom; derived sheets follow at a few ppm, below the 0.05% tolerance. 18 near-zero heavy isotopologue cells move by up to 0.72% relative (largest absolute Isotope Ratio shift among those 18 cells is 2.2e-7). Raw Values and the unlabelled export are unaffected.
+
+**labelled**
+
+| Sheet | Numbers | Changed | Typical change | Largest change | Other cells changed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Corrected Values | 14824 | 18 | 0.095% | 0.72% |  |
+| Isotope Ratio | 14824 | 18 | 0.096% | 0.72% |  |
+| % Label Incorporation | 3230 | 1 | 0.05% | 0.05% |  |
+| % Carbons Labelled | 3230 | 1 | 0.21% | 0.21% |  |

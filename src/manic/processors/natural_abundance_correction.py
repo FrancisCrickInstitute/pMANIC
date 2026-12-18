@@ -71,7 +71,8 @@ class NaturalAbundances:
         self.H = np.array([0.99985, 0.00015])  # 1H, 2H
         self.N = np.array([0.99632, 0.00368])  # 14N, 15N
         self.O = np.array([0.99757, 0.00038, 0.00205])  # 16O, 17O, 18O
-        self.Si = np.array([0.922297, 0.046832, 0.030872])  # 28Si, 29Si, 30Si
+        # 28Si reduced by 1e-6 from 0.922297 so fractions sum to 1.0 (#347).
+        self.Si = np.array([0.922296, 0.046832, 0.030872])  # 28Si, 29Si, 30Si
         self.S = np.array(
             [0.9493, 0.0076, 0.0429, 0, 0.0002]
         )  # 32S, 33S, 34S, 35S, 36S

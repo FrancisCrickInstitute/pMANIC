@@ -14,6 +14,7 @@ from conftest import _make_window
 
 def _write_docs(docs_dir: Path) -> None:
     docs_dir.mkdir(exist_ok=True)
+    (docs_dir / "index.md").write_text("# MANIC Documentation\n", encoding="utf-8")
     (docs_dir / "Reference_Z.md").write_text("# Ref Z\n", encoding="utf-8")
     (docs_dir / "Workflow_B.md").write_text("# Flow B\n", encoding="utf-8")
     (docs_dir / "00_quick_start.md").write_text(

@@ -1,0 +1,53 @@
+site_name: MANIC Documentation
+site_description: User guide and technical reference for MANIC, a desktop application for processing isotopically labelled GC-MS data.
+site_url: https://franciscrickinstitute.github.io/pMANIC/
+repo_url: https://github.com/FrancisCrickInstitute/pMANIC
+repo_name: FrancisCrickInstitute/pMANIC
+
+theme:
+  name: material
+  features:
+    - navigation.top
+    - navigation.sections
+    - search.suggest
+    - search.highlight
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+
+nav:
+  - Home: index.md
+  - User Guides:
+      - Quick Start: 00_quick_start.md
+      - User Guide: 01_user_guide.md
+      - Unlabelled Targeted Analysis: Unlabelled_Targeted_Analysis.md
+      - Understanding the Output: Workflow_Data_Interpretation.md
+      - Process External Data: Workflow_Process_External_Data.md
+  - Technical Reference:
+      - Natural Isotope Correction: Reference_Natural_Isotope_Correction.md
+      - Integration Methods: Reference_Integration_Methods.md
+      - Baseline Correction: Reference_Baseline_Correction.md
+      - Chromatographic Peak Deconvolution: Reference_Chromatographic_Peak_Deconvolution.md
+      - Abundance Calculation: Reference_Abundance_Calculation.md
+      - Peak Validation: Reference_Peak_Validation.md
+      - Mass Tolerance: Reference_Mass_Tolerance.md
+      - Label Incorporation and Carbon Enrichment: Reference_Label_Incorporation_Carbon_Enrichment.md
+
+markdown_extensions:
+  - toc:
+      permalink: true
+  - pymdownx.superfences
+  - pymdownx.arithmatex:
+      generic: true
+
+extra_javascript:
+  - javascripts/mathjax.js
+  - _assets/mathjax/tex-chtml.js

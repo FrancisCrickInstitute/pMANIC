@@ -129,7 +129,7 @@ def _chevron(up: bool) -> QIcon:
 
 def documentation_index(docs_dir: Path) -> list[tuple[str, Path]]:
     files = sorted(
-        docs_dir.glob("*.md"),
+        (path for path in docs_dir.glob("*.md") if path.name.lower() != "index.md"),
         key=lambda path: (_documentation_group(path.name), path.name.lower()),
     )
     return [(_documentation_title(path), path) for path in files]

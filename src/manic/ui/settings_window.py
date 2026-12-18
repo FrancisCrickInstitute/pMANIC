@@ -32,6 +32,10 @@ from PySide6.QtWidgets import (
 
 from manic.models.analysis import AnalysisMode
 from manic.models.sample_fit_type import FIT_TYPE_LABELS, get_sample_fit_types
+from manic.processors.natural_abundance_correction import (
+    MAX_TRACER_PURITY,
+    MIN_TRACER_PURITY,
+)
 from manic.ui.chart_header import HeaderName
 from manic.ui.combo_box import ComboBox
 from manic.ui.deconvolution_controls import (
@@ -438,17 +442,40 @@ class NaturalAbundancePage(SettingsPage):
         self.preview_check.setObjectName("natAbundancePreviewCheck")
         self.preview_check.toggled.connect(self._mark_dirty)
         self._inputs.append(self.preview_check)
+        self.purity_spin = QDoubleSpinBox()
+        self.purity_spin.setObjectName("tracerPuritySpin")
+        self.purity_spin.setFixedWidth(_NUMBER_FIELD_WIDTH)
+        self.purity_spin.setRange(MIN_TRACER_PURITY * 100, MAX_TRACER_PURITY * 100)
+        self.purity_spin.setSingleStep(0.1)
+        self.purity_spin.setDecimals(2)
+        self.purity_spin.setSuffix("%")
+        self.purity_spin.setButtonSymbols(QAbstractSpinBox.NoButtons)
+        self.purity_spin.valueChanged.connect(self._mark_dirty)
+        self._inputs.append(self.purity_spin)
         form = form_layout()
         self.setLayout(form)
         form_row(form, "Plots", self.preview_check)
         form_row(form, "", hint_label("Exports always apply the correction."))
+        form_row(
+            form,
+            "Tracer purity",
+            with_help(
+                self.purity_spin,
+                "The isotopic purity of the labelled tracer, from its certificate "
+                "of analysis. The default is 99%. Applies to plots and exports.",
+            ),
+        )
 
     def load(self) -> None:
-        with QSignalBlocker(self.preview_check):
+        with QSignalBlocker(self.preview_check), QSignalBlocker(self.purity_spin):
             self.preview_check.setChecked(bool(self.host.preview_nat_abundance))
+            self.purity_spin.setValue(self.host.tracer_purity * 100)
         self._clear_dirty()
 
     def save(self) -> None:
+        # Apply purity first so enabling preview in the same Save plots once at the new value.
+        # Rounded at the box's precision: 98.7 / 100 is not the float 0.987.
+        self.host.apply_tracer_purity(round(self.purity_spin.value() / 100, 4))
         self.host.apply_nat_abundance_preview(self.preview_check.isChecked())
 
 

@@ -241,7 +241,7 @@ def test_preview_areas_do_not_refit_a_corrected_matrix(monkeypatch):
 
     monkeypatch.setattr(
         "manic.processors.display_deconvolution.make_area_corrector",
-        lambda _compound: scale_m1,
+        lambda _compound, _tracer_purity: scale_m1,
     )
     compound = _plot_compound()
     areas = integrated_display_areas(

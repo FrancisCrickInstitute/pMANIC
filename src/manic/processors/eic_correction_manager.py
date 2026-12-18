@@ -11,6 +11,7 @@ import numpy as np
 from manic.io.compound_reader import Compound, read_compound
 from manic.models.database import get_connection
 from manic.processors.natural_abundance_correction import (
+    DEFAULT_TRACER_PURITY,
     NaturalAbundanceCorrectionError,
     NaturalAbundanceCorrector,
 )
@@ -18,11 +19,13 @@ from manic.processors.natural_abundance_correction import (
 logger = logging.getLogger(__name__)
 
 
-def make_time_series_corrector(compound: Compound):
+def make_time_series_corrector(
+    compound: Compound, tracer_purity: float = DEFAULT_TRACER_PURITY
+):
     """Return a time-series corrector for chromatogram preview, or None if unlabelled/no formula."""
     if not compound.formula or (compound.label_atoms or 0) <= 0:
         return None
-    corrector = NaturalAbundanceCorrector()
+    corrector = NaturalAbundanceCorrector(tracer_purity)
 
     def apply(values: np.ndarray) -> np.ndarray:
         raw = np.asarray(values, dtype=np.float64)
@@ -46,11 +49,13 @@ def make_time_series_corrector(compound: Compound):
     return apply
 
 
-def make_area_corrector(compound: Compound):
+def make_area_corrector(
+    compound: Compound, tracer_purity: float = DEFAULT_TRACER_PURITY
+):
     """Return an area corrector for a labelled compound, or None if unlabelled/no formula."""
     if not compound.formula or (compound.label_atoms or 0) <= 0:
         return None
-    corrector = NaturalAbundanceCorrector()
+    corrector = NaturalAbundanceCorrector(tracer_purity)
 
     def apply(values: np.ndarray) -> np.ndarray:
         raw = np.asarray(values, dtype=np.float64)
@@ -67,14 +72,19 @@ def make_area_corrector(compound: Compound):
     return apply
 
 
-def uncorrectable_reason(compound: Compound) -> Optional[str]:
-    """Why a labelled compound gets no corrected areas, or None when correction can run."""
+def uncorrectable_reason(
+    compound: Compound, tracer_purity: float = DEFAULT_TRACER_PURITY
+) -> Optional[str]:
+    """Why a labelled compound gets no corrected areas, or None when correction can run.
+
+    The purity matters: a low one can make a large compound's matrix ill-conditioned.
+    """
     if (compound.label_atoms or 0) <= 0:
         return None
     if not compound.formula:
         return "no formula"
     try:
-        NaturalAbundanceCorrector()._get_cached_correction_matrix(
+        NaturalAbundanceCorrector(tracer_purity)._get_cached_correction_matrix(
             compound.formula,
             compound.label_type,
             compound.label_atoms,
@@ -87,7 +97,9 @@ def uncorrectable_reason(compound: Compound) -> Optional[str]:
     return None
 
 
-def ensure_corrections_for_export() -> None:
+def ensure_corrections_for_export(
+    tracer_purity: float = DEFAULT_TRACER_PURITY,
+) -> None:
     """Refuse export if any active labelled compound with EICs cannot be corrected."""
     with get_connection() as conn:
         rows = conn.execute(
@@ -108,7 +120,7 @@ def ensure_corrections_for_export() -> None:
         for row in rows:
             name = row["compound_name"]
             compound = read_compound(name)
-            reason = uncorrectable_reason(compound)
+            reason = uncorrectable_reason(compound, tracer_purity)
             if reason is not None:
                 failed.append(f"{name} ({reason})")
                 continue

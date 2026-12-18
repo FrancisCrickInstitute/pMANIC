@@ -99,10 +99,12 @@ def test_export_worker_cancel_crosses_threads_and_quit_unblocks_wait(
 ):
     monkeypatch.setattr(
         "manic.utils.workers.ensure_corrections_for_export",
-        lambda: None,
+        lambda _tracer_purity: None,
     )
 
     class BlockingExporter:
+        tracer_purity = 0.99
+
         def export_to_excel(
             self,
             path,

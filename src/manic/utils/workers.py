@@ -156,7 +156,7 @@ class ExportWorker(QObject):
     @Slot()
     def run(self):
         try:
-            ensure_corrections_for_export()
+            ensure_corrections_for_export(self._exporter.tracer_purity)
             success = self._exporter.export_to_excel(
                 self._path,
                 self._progress_cb,

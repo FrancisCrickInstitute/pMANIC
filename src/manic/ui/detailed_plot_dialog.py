@@ -48,6 +48,7 @@ from manic.io.tic_reader import read_tic
 from manic.processors.display_deconvolution import PlotDisplay, plot_display
 from manic.processors.eic_processing import get_eics_for_compound
 from manic.processors.integration import compute_linear_baseline
+from manic.processors.natural_abundance_correction import DEFAULT_TRACER_PURITY
 from manic.validation.unlabelled_identity import quantifier_apex_time
 from manic.models.analysis import IonRole
 from manic.models.sample_fit_type import get_sample_fit_types
@@ -135,6 +136,7 @@ class DetailedPlotDialog(QDialog):
         parent=None,
         use_corrected: bool = False,
         *,
+        tracer_purity: float = DEFAULT_TRACER_PURITY,
         samples: Sequence[str] = (),
         identity_for: Callable[[str], IdentitySampleAssessment | None] = lambda _name: None,
     ):
@@ -143,6 +145,7 @@ class DetailedPlotDialog(QDialog):
         self.compound_name = compound_name
         self.sample_name = sample_name
         self.use_corrected = use_corrected
+        self.tracer_purity = tracer_purity
         self._samples = list(samples) or [sample_name]
         self._identity_for = identity_for
         self.identity = identity_for(sample_name)
@@ -554,6 +557,7 @@ class DetailedPlotDialog(QDialog):
                     self.eic_data.intensity,
                     self.compound_info,
                     use_corrected=self.use_corrected,
+                    tracer_purity=self.tracer_purity,
                 )
                 self._plot_eic_traces(prepared)
             except Exception as display_error:

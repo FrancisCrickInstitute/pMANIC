@@ -190,7 +190,7 @@ def test_integrate_task_returns_none_observed_rt_without_quantifier():
         "has_quantifier": 0,
     }
     sample, compound, areas, corrected, obs_rt = _integrate_task(
-        (False, (row, zlib.compress(y.tobytes())))
+        (False, 0.99, (row, zlib.compress(y.tobytes())))
     )
     assert (sample, compound) == ("S1", "Plain")
     assert len(areas) == 1 and areas[0] > 0

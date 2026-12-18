@@ -29,6 +29,10 @@ from manic.processors.chromatographic_peak_deconvolution import (
     normalize_noise_gate,
     normalize_stringency,
 )
+from manic.processors.natural_abundance_correction import (
+    MAX_TRACER_PURITY,
+    MIN_TRACER_PURITY,
+)
 from manic.validation.peak_verdict import PeakReview
 from manic.__version__ import __version__, APP_NAME
 from manic.models.analysis import AnalysisMode
@@ -54,6 +58,7 @@ class SessionInternalStandard:
 class SessionProcessingSettings:
     mass_tolerance: float | None = None
     min_peak_height_ratio: float | None = None
+    tracer_purity: float | None = None
 
 
 class InternalStandardRestoreKind(StrEnum):
@@ -147,6 +152,9 @@ def read_session_processing_settings(import_path: str) -> SessionProcessingSetti
         min_peak_height_ratio=_bounded_float(
             method_data.get("min_peak_height_ratio"), 0.0, 1.0
         ),
+        tracer_purity=_bounded_float(
+            method_data.get("tracer_purity"), MIN_TRACER_PURITY, MAX_TRACER_PURITY
+        ),
     )
 
 
@@ -179,6 +187,7 @@ def export_session_method(
     internal_standard_reference_isotope: int = 0,
     mass_tolerance: float | None = None,
     min_peak_height_ratio: float | None = None,
+    tracer_purity: float | None = None,
 ) -> bool:
     """
     Export session methodology and parameters only (no processed data).
@@ -189,6 +198,7 @@ def export_session_method(
     - Analysis methodology
     - Selected internal standard and labelled reference peak (M+N)
     - Mass tolerance (Da) and peak-validation threshold
+    - Tracer purity (labelled mode only; no correction runs in unlabelled mode)
 
     Does NOT export:
     - Raw CDF file data
@@ -235,6 +245,9 @@ def export_session_method(
             ),
             "mass_tolerance": mass_tolerance,
             "min_peak_height_ratio": min_peak_height_ratio,
+            "tracer_purity": (
+                tracer_purity if mode is AnalysisMode.LABELLED else None
+            ),
         }
 
         with get_connection() as conn:
@@ -884,6 +897,9 @@ def _generate_changelog(method_data: dict, changelog_path: Path) -> None:
                     "**Peak Validation Threshold:** "
                     f"{format_peak_validation_threshold(ratio)}\n"
                 )
+            tracer_purity = method_data.get("tracer_purity")
+            if tracer_purity is not None:
+                f.write(f"**Tracer Purity:** {tracer_purity * 100:g}%\n")
             f.write("\n")
 
             f.write("---\n\n")

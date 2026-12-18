@@ -9,6 +9,7 @@ from manic.__version__ import __version__
 from manic.models.analysis import AnalysisMode
 from manic.models.database import get_connection
 from manic.processors import rust_fitter
+from manic.processors.natural_abundance_correction import DEFAULT_TRACER_PURITY
 from manic.io.changelog_sections import (
     format_cell_colour_key,
     format_compounds_table_for_data_export,
@@ -30,6 +31,7 @@ def generate_changelog(
     use_legacy_integration: bool,
     mass_tolerance: float,
     min_peak_area_ratio: float,
+    tracer_purity: float = DEFAULT_TRACER_PURITY,
     analysis_mode: AnalysisMode | str = AnalysisMode.LABELLED,
     assumed_mrrf: Optional[set] = None,
 ) -> None:
@@ -134,7 +136,8 @@ def generate_changelog(
 - Chromatographic peak deconvolution defaults to level 4, as in labelled mode. Each Q/qualifier ion is fitted independently. If any Q or qualifier ion of a compound in a sample fails to fit, every ion of that compound/sample uses raw-window areas so qualifier/Q is never mixed measurement types
 - Observed RT used for identity is the raw Q apex in the window, not the fitted-centre time"""
     else:
-        processing_description = """- **Natural Isotope Correction:** Applied to all compounds with label_atoms > 0
+        processing_description = f"""- **Natural Isotope Correction:** Applied to all compounds with label_atoms > 0
+- **Tracer Purity:** {tracer_purity * 100:g}%
 - **Internal Standard Handling:** Raw values copied directly for label_atoms = 0"""
         sheets_description = f"""1. **Raw Values** - Direct instrument signals (uncorrected peak areas using {"legacy unit-spacing" if use_legacy_integration else "time-based"} integration)
 2. **Corrected Values** - Natural isotope abundance corrected signals

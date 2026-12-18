@@ -54,7 +54,7 @@ Both workflows correct the integrated areas, so the correction is the same. With
 MANIC writes five sheets.
 
 * **Raw Values:** Copied from your input workbook.
-* **Corrected Values:** Recalculated from the areas in your workbook.
+* **Corrected Values:** Recalculated from the areas in your workbook, at the **Tracer purity** set in **Settings → Natural abundance** (99% unless you changed it). The rebuild writes no changelog, so keep a note of the purity you used.
 * **Isotope Ratio:** Normalized corrected values that sum to 1.0.
 * **% Label Incorporation:** Experimental label percentages.
 * **Abundances:** Recalculated using the optional internal standard from the dialog.

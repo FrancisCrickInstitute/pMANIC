@@ -40,6 +40,7 @@ from manic.processors.tile_y_scale import (
     axes_for_tiles,
 )
 from manic.processors.integration import compute_linear_baseline
+from manic.processors.natural_abundance_correction import DEFAULT_TRACER_PURITY
 from manic.utils.timer import measure_time
 
 from manic.validation.peak_verdict import PeakReview, PeakVerdict
@@ -132,10 +133,12 @@ def qc_key_html(identity: IdentityAssessmentSet | None) -> str:
     )
 
 
-def _uncorrectable_note(compound_name: str) -> str | None:
+def _uncorrectable_note(compound_name: str, tracer_purity: float) -> str | None:
     """The grid-header line and tile tooltip for a labelled compound MANIC cannot correct."""
     try:
-        reason = uncorrectable_reason(read_compound_with_session(compound_name, None))
+        reason = uncorrectable_reason(
+            read_compound_with_session(compound_name, None), tracer_purity
+        )
     except LookupError:
         return None
     if reason is None:
@@ -147,14 +150,14 @@ def _uncorrectable_note(compound_name: str) -> str | None:
 
 
 def _uncorrectable_standard_note(
-    internal_standard: str | None, plotted_compound: str
+    internal_standard: str | None, plotted_compound: str, tracer_purity: float
 ) -> str | None:
     """Header warning when the selected internal standard cannot be corrected."""
     if not internal_standard or internal_standard == plotted_compound:
         return None
     try:
         reason = uncorrectable_reason(
-            read_compound_with_session(internal_standard, None)
+            read_compound_with_session(internal_standard, None), tracer_purity
         )
     except LookupError:
         return None
@@ -424,6 +427,7 @@ class GraphView(QWidget):
         self._stale_samples: Set[str] = set()
 
         self.use_corrected = False
+        self.tracer_purity = DEFAULT_TRACER_PURITY
         self._prepared_displays = {}
 
         self._identity: IdentityAssessmentSet | None = None
@@ -609,9 +613,9 @@ class GraphView(QWidget):
         if identity is not None and identity.compound_name != compound_name:
             identity = None
         self._identity = identity
-        self._uncorrectable = _uncorrectable_note(compound_name)
+        self._uncorrectable = _uncorrectable_note(compound_name, self.tracer_purity)
         self._internal_standard_uncorrectable = _uncorrectable_standard_note(
-            self._internal_standard, compound_name
+            self._internal_standard, compound_name, self.tracer_purity
         )
         self._update_qc_note()
 
@@ -672,6 +676,7 @@ class GraphView(QWidget):
                         eic.intensity,
                         compound,
                         use_corrected=self.use_corrected,
+                        tracer_purity=self.tracer_purity,
                     )
                 prepared_list.append(prepared)
                 scale_inputs.append(
@@ -876,7 +881,7 @@ class GraphView(QWidget):
         self._internal_standard = internal_standard
         if self._current_compound:
             self._internal_standard_uncorrectable = _uncorrectable_standard_note(
-                internal_standard, self._current_compound
+                internal_standard, self._current_compound, self.tracer_purity
             )
             self._update_qc_note()
 
@@ -1418,6 +1423,7 @@ class GraphView(QWidget):
                 sample_name=sample_name,
                 parent=self,
                 use_corrected=self.use_corrected,
+                tracer_purity=self.tracer_purity,
                 samples=[plot.sample_name for plot in self._current_plots],
                 identity_for=self._sample_identity,
             )
@@ -2157,6 +2163,7 @@ class GraphView(QWidget):
             eic.intensity,
             compound,
             use_corrected=self.use_corrected,
+            tracer_purity=self.tracer_purity,
         )
 
     def _add_eic_series(

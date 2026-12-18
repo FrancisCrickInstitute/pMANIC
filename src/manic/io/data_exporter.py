@@ -25,6 +25,7 @@ from manic.io.data_provider import DataProvider
 from manic.io.sample_reader import list_stale_samples
 from manic.models.analysis import AnalysisMode
 from manic.models.peak_review import get_peak_reviews
+from manic.processors.natural_abundance_correction import DEFAULT_TRACER_PURITY
 from manic.models.session_activity import effective_tr_summaries
 from manic.validation.peak_verdict import PeakVerdict
 from manic.sheet_generators import (
@@ -132,6 +133,8 @@ class DataExporter:
         self.min_peak_area_ratio = DEFAULT_MIN_PEAK_HEIGHT_RATIO
         # Mass tolerance the EICs were extracted with, recorded in the changelog
         self.mass_tolerance = DEFAULT_MASS_TOLERANCE
+        # Tracer isotopic purity (fraction) used by natural-isotope correction
+        self.tracer_purity = DEFAULT_TRACER_PURITY
 
         # Which isotopologue peak (M+N) to use as the internal standard reference peak
         # across validation + abundance + MRRF. Default is 0 (M0).
@@ -161,6 +164,11 @@ class DataExporter:
     def set_mass_tolerance(self, mass_tolerance: float) -> None:
         """Set the mass tolerance (Da) recorded in the export changelog."""
         self.mass_tolerance = mass_tolerance
+
+    def set_tracer_purity(self, tracer_purity: float) -> None:
+        """Set the tracer purity (fraction) used by natural-isotope correction."""
+        self._provider.set_tracer_purity(tracer_purity)
+        self.tracer_purity = tracer_purity
 
     def set_internal_standard_reference_isotope(self, isotope_index: int) -> None:
         """Set internal standard reference isotopologue (M+N).
@@ -221,6 +229,7 @@ class DataExporter:
             internal_standard=self.internal_standard_compound,
             use_legacy_integration=self.use_legacy_integration,
             mass_tolerance=self.mass_tolerance,
+            tracer_purity=self.tracer_purity,
             min_peak_area_ratio=self.min_peak_area_ratio,
             analysis_mode=self.analysis_mode,
             assumed_mrrf=self.assumed_mrrf,

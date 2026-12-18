@@ -54,7 +54,9 @@ This is a single solve of $A x = b$. There is no later scaling by the diagonal o
 > amounts from 4.x remain usable. The README's *Upgrading to MANIC 5* section
 > has the full tables.
 
-MANIC treats the tracer as 99% isotopically pure. One percent of labelled positions still carry the light isotope. That is a fixed constant, typical of commercial ¹³C tracers. Get in touch if your tracer differs.
+MANIC treats the tracer as 99% isotopically pure by default. One percent of labelled positions still carry the light isotope. That is typical of commercial ¹³C tracers. If the certificate of analysis for your tracer gives another purity, set it in **Settings → Natural abundance**, **Tracer purity** (50% to 100%). The value applies to every labelled compound in the session, in plots and in exports. It is written to the export changelog and saved by **Export Session**.
+
+A lower purity makes the correction amplify noise, most for compounds with many labelled atoms. MANIC refuses to export a compound whose correction matrix is ill-conditioned at the purity you set.
 
 ### Why this matters
 Unlike simpler "subtraction" methods, this approach correctly handles **overlapping distributions**. For example, the M+2 bin contains signal from:

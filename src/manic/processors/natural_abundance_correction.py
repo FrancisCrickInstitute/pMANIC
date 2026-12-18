@@ -20,9 +20,27 @@ import numpy as np
 
 logger = logging.getLogger(__name__)
 
+# Fraction of a tracer's label positions that carry the heavy isotope.
+DEFAULT_TRACER_PURITY = 0.99
+MIN_TRACER_PURITY = 0.50
+MAX_TRACER_PURITY = 1.0
+
 
 class NaturalAbundanceCorrectionError(ValueError):
     pass
+
+
+def validate_tracer_purity(tracer_purity: float) -> float:
+    if (
+        isinstance(tracer_purity, bool)
+        or not isinstance(tracer_purity, (int, float))
+        or not MIN_TRACER_PURITY <= tracer_purity <= MAX_TRACER_PURITY
+    ):
+        raise ValueError(
+            f"tracer purity must be between {MIN_TRACER_PURITY} and "
+            f"{MAX_TRACER_PURITY}, got {tracer_purity!r}"
+        )
+    return float(tracer_purity)
 
 
 _ELEMENT_COUNT_RE = re.compile(r"([A-Z][a-z]?)(\d*)")
@@ -90,23 +108,24 @@ class NaturalAbundanceCorrector:
 
     This implementation emphasizes performance while matching MATLAB GVISO math:
 
-    - Matrix caching: Pre-compute and reuse correction matrices per (formula, label, labels, derivatization)
+    - Matrix caching: Pre-compute and reuse correction matrices per (formula, label, labels, derivatization, tracer purity)
     - Vectorized processing: Correct the entire chromatographic series in one solve
     - Direct solver only: No iterative optimization path is used
     - Non-negativity clamping: Preserve physical meaning of corrected intensities
     """
 
-    def __init__(self):
+    def __init__(self, tracer_purity: float = DEFAULT_TRACER_PURITY):
         """
         Initialize corrector with natural abundance constants and empty cache.
 
         The matrix cache will be populated on-demand during correction operations.
         """
         self.abundances = NaturalAbundances()
+        self.tracer_purity = validate_tracer_purity(tracer_purity)
 
         # Correction matrix cache for performance optimization
         # Structure: {cache_key: (correction_matrix, condition_number, use_direct_solver)}
-        # Cache key: (formula, label_element, label_atoms, tbdms, meox, me)
+        # Cache key: (formula, label_element, label_atoms, tbdms, meox, me, tracer_purity)
         # Memory impact: ~1-10KB per unique compound formula combination
         self._matrix_cache = {}
 
@@ -239,7 +258,9 @@ class NaturalAbundanceCorrector:
                 - use_direct_solver_flag: Boolean indicating algorithm recommendation.
         """
         # Create cache key from all parameters that affect the correction matrix
-        cache_key = (formula, label_element, label_atoms, tbdms, meox, me)
+        cache_key = (
+            formula, label_element, label_atoms, tbdms, meox, me, self.tracer_purity
+        )
 
         # Check cache first
         if cache_key in self._matrix_cache:
@@ -309,14 +330,17 @@ class NaturalAbundanceCorrector:
             formula: Molecular formula (after derivatization)
             label_element: Element being labeled (typically 'C')
             label_atoms: Number of positions that can be labeled
-            label_purity: Isotope purity [unlabeled, labeled] (default [0.01, 0.99])
+            label_purity: Isotope purity [unlabeled, labeled] (default: from the
+                corrector's tracer_purity, [0.01, 0.99] at 99%)
             max_isotopologues: Maximum number of isotopologues to consider
 
         Returns:
             Correction matrix of shape (n_isotopologues, n_isotopologues)
         """
         if label_purity is None:
-            label_purity = np.array([0.01, 0.99])  # 99% isotope purity
+            purity = validate_tracer_purity(self.tracer_purity)
+            # Rounded so 99% gives exactly [0.01, 0.99]: 1.0 - 0.99 is 0.010000000000000009.
+            label_purity = np.array([round(1.0 - purity, 10), purity])
 
         self.validate_formula(formula, label_element, label_atoms)
         elements = self.parse_formula(formula)

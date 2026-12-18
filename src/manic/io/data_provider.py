@@ -30,8 +30,10 @@ from manic.processors.integration import (
     integrate_bundle_areas,
 )
 from manic.processors.natural_abundance_correction import (
+    DEFAULT_TRACER_PURITY,
     NaturalAbundanceCorrectionError,
     NaturalAbundanceCorrector,
+    validate_tracer_purity,
 )
 
 logger = logging.getLogger(__name__)
@@ -94,11 +96,14 @@ def _run_integration(provider: "DataProvider", use_legacy: bool, task) -> tuple:
 def _integrate_task(item) -> tuple:
     """Module-level worker entry for ProcessPoolExecutor (must be picklable)."""
     global _WORKER_PROVIDER
-    use_legacy, task = item
+    use_legacy, tracer_purity, task = item
     if _WORKER_PROVIDER is None:
-        _WORKER_PROVIDER = DataProvider(use_legacy_integration=use_legacy)
-    elif _WORKER_PROVIDER.use_legacy_integration != use_legacy:
+        _WORKER_PROVIDER = DataProvider(
+            use_legacy_integration=use_legacy, tracer_purity=tracer_purity
+        )
+    else:
         _WORKER_PROVIDER.set_use_legacy_integration(use_legacy)
+        _WORKER_PROVIDER.set_tracer_purity(tracer_purity)
     return _run_integration(_WORKER_PROVIDER, use_legacy, task)
 
 
@@ -111,8 +116,10 @@ class DataProvider:
         self,
         *,
         use_legacy_integration: bool = False,
+        tracer_purity: float = DEFAULT_TRACER_PURITY,
     ):
         self.use_legacy_integration = use_legacy_integration
+        self.tracer_purity = validate_tracer_purity(tracer_purity)
         self._mrrf_cache: Dict[str, Dict[str, float]] = {}
         self._mrrf_assumed_cache: Dict[str, set] = {}
         self._background_ratios_cache: Dict[str, Dict[str, float]] = {}
@@ -128,6 +135,13 @@ class DataProvider:
     def set_use_legacy_integration(self, use_legacy: bool) -> None:
         if self.use_legacy_integration != use_legacy:
             self.use_legacy_integration = use_legacy
+            self.invalidate_cache()
+
+    def set_tracer_purity(self, tracer_purity: float) -> None:
+        if self.tracer_purity != tracer_purity:
+            self.tracer_purity = validate_tracer_purity(tracer_purity)
+            # Every thread builds a new corrector at the new purity.
+            self._corrector_local = threading.local()
             self.invalidate_cache()
 
     def invalidate_cache(self) -> None:
@@ -427,7 +441,9 @@ class DataProvider:
                             1,
                             min(32, len(pending_tasks) // max(1, max_workers * 4)),
                         )
-                        work = [(use_legacy, t) for t in pending_tasks]
+                        work = [
+                            (use_legacy, self.tracer_purity, t) for t in pending_tasks
+                        ]
                         consume(pool.map(_integrate_task, work, chunksize=chunksize))
                         ran_with_processes = True
                     except Exception:
@@ -846,7 +862,7 @@ class DataProvider:
     def _get_corrector(self) -> NaturalAbundanceCorrector:
         corrector = getattr(self._corrector_local, "corrector", None)
         if corrector is None:
-            corrector = NaturalAbundanceCorrector()
+            corrector = NaturalAbundanceCorrector(self.tracer_purity)
             self._corrector_local.corrector = corrector
         return corrector
 

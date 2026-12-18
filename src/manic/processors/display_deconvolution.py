@@ -19,6 +19,7 @@ from manic.processors.eic_correction_manager import (
 )
 from manic.processors.integration import calculate_peak_areas, integrate_bundle_areas
 from manic.processors.natural_abundance_correction import (
+    DEFAULT_TRACER_PURITY,
     NaturalAbundanceCorrectionError,
 )
 
@@ -82,10 +83,17 @@ class PlotDisplay:
         return self.intensity
 
 
-def plot_display(time, raw_intensity, compound, *, use_corrected: bool) -> PlotDisplay:
+def plot_display(
+    time,
+    raw_intensity,
+    compound,
+    *,
+    use_corrected: bool,
+    tracer_purity: float = DEFAULT_TRACER_PURITY,
+) -> PlotDisplay:
     raw = np.asarray(raw_intensity, dtype=np.float64)
     apply_correction = (
-        make_time_series_corrector(compound)
+        make_time_series_corrector(compound, tracer_purity)
         if use_corrected and raw.ndim > 1
         else None
     )
@@ -192,11 +200,12 @@ def apply_display_correction(
     *,
     use_corrected: bool,
     is_multi_trace: bool,
+    tracer_purity: float = DEFAULT_TRACER_PURITY,
 ) -> list[float]:
     areas = list(raw_areas)
     if not (use_corrected and is_multi_trace and (compound.label_atoms or 0) > 0):
         return areas
-    correct_areas = make_area_corrector(compound)
+    correct_areas = make_area_corrector(compound, tracer_purity)
     if correct_areas is None:
         return []
     try:
@@ -217,6 +226,7 @@ def integrated_display_areas(
     *,
     use_corrected: bool,
     use_legacy: bool = False,
+    tracer_purity: float = DEFAULT_TRACER_PURITY,
 ) -> list[float]:
     raw = np.asarray(raw_intensity, dtype=np.float64)
     prepared = plot_display(time, raw, compound, use_corrected=False)
@@ -224,5 +234,9 @@ def integrated_display_areas(
         time, raw, compound, prepared, use_legacy=use_legacy
     )
     return apply_display_correction(
-        areas, compound, use_corrected=use_corrected, is_multi_trace=raw.ndim > 1
+        areas,
+        compound,
+        use_corrected=use_corrected,
+        is_multi_trace=raw.ndim > 1,
+        tracer_purity=tracer_purity,
     )

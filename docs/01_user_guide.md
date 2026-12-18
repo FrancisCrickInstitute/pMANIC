@@ -346,7 +346,7 @@ When you export data, the changelog file will include a **"Deleted Items"** sect
 The export generates two files in your selected directory:
 
 1.  **Data File (`.xlsx`):** The multi-sheet workbook containing your results.
-2.  **Changelog (`changelog_YYYYMMDD_HHMM.md`):** A text file documenting the exact parameters used for this analysis, including software version, date, the mass tolerance (Da) and peak-validation threshold, any deleted items excluded from export, a table of all session-specific integration overrides, and any sample notes. This serves as an audit trail for reproducibility.
+2.  **Changelog (`changelog_YYYYMMDD_HHMM.md`):** A text file documenting the exact parameters used for this analysis, including software version, date, the mass tolerance (Da), the peak-validation threshold and, for labelled sessions, the tracer purity, any deleted items excluded from export, a table of all session-specific integration overrides, and any sample notes. This serves as an audit trail for reproducibility.
 
 **Workbook Structure**   
 
@@ -384,7 +384,7 @@ MANIC can save the state of your analysis, including compound definitions, integ
 **File → Export Session...**
 
 * **Function:** Creates a `.json` file containing your analytical method and a human-readable changelog.
-* **What is saved:** Compound library, retention times, all integration offsets (global and sample-specific), each compound's processing settings (baseline correction and deconvolution level, fit type, and noise gate), the selected internal standard, the labelled internal-standard reference peak (M+N), the mass tolerance (Da), the peak-validation threshold, peak reviews, per-sample curve fits, and sample notes.
+* **What is saved:** Compound library, retention times, all integration offsets (global and sample-specific), each compound's processing settings (baseline correction and deconvolution level, fit type, and noise gate), the selected internal standard, the labelled internal-standard reference peak (M+N), the mass tolerance (Da), the peak-validation threshold, the tracer purity (labelled sessions), peak reviews, per-sample curve fits, and sample notes.
 * **What is NOT saved:** The raw mass spectrometry data (CDF content).
 * **Use Case:** Archiving your analysis method or sharing it with a colleague who has the same raw files.
 
@@ -403,9 +403,9 @@ MANIC can save the state of your analysis, including compound definitions, integ
 * **Workflow:**
     1.  Load your Compound List (Step 1).
     2.  Load your Raw Data CDFs (Step 2).
-    3.  **Import Session** to apply the saved boundaries, overrides, deconvolution/baseline settings, internal standard, mass tolerance, and peak-validation threshold. If the saved mass tolerance differs from the current one, MANIC regenerates every EIC, as it does when you change it in **Settings**.
+    3.  **Import Session** to apply the saved boundaries, overrides, deconvolution/baseline settings, internal standard, mass tolerance, peak-validation threshold, and tracer purity. If the saved mass tolerance differs from the current one, MANIC regenerates every EIC, as it does when you change it in **Settings**.
 * **Moved peak windows:** Where a saved tR differs from the one a sample's data was extracted around, or the stored extract no longer covers `max(0.20, max(loffset, roffset) + 0.10)` min for the saved offsets, the import re-extracts that sample from its CDF file, as **Apply** does. You do not need to click **Apply** on each compound. If a CDF file has moved, the import names the compounds it could not re-extract.
-* **Backward compatibility:** Older session files that predate the deconvolution settings or the internal-standard keys import without error. Compounds keep their current settings for any value the file does not contain. A file with no internal-standard key leaves the current internal standard unchanged, unless the file marks that compound as deleted. Then the internal standard is cleared. A file with no mass tolerance or peak-validation threshold keeps the current Settings values.
+* **Backward compatibility:** Older session files that predate the deconvolution settings or the internal-standard keys import without error. Compounds keep their current settings for any value the file does not contain. A file with no internal-standard key leaves the current internal standard unchanged, unless the file marks that compound as deleted. Then the internal standard is cleared. A file with no mass tolerance, peak-validation threshold or tracer purity keeps the current Settings values. MANIC versions before the tracer purity setting always used 99%, so check **Settings → Natural abundance** after importing an older labelled session.
 
 ---
 
@@ -557,6 +557,10 @@ The **Deconvolution** section of the sidebar, under **Peak window**, shows the s
     * Unticked: Draws the raw EIC. If deconvolution fitted, the faint raw trace stays under the curve.
 * **Usage:** Toggle this to check how correction redistributes the isotopologue signals.
 * **Note:** This setting only affects the *display* and the on-screen bars. Export still writes both Raw and Corrected sheets from the raw fit, then correction of that selected component. Time-based export uses a denser evaluation of the fit for a more accurate area.
+* Field: **Tracer purity**. 99% by default, 50% to 100%.
+* **Function:** The isotopic purity of your labelled tracer, from its certificate of analysis. Natural abundance correction uses it for every labelled compound.
+* **Applies to:** Corrected plots and Isotopologue ratio bars, peak validation, the exported Corrected Values and every sheet derived from them, and **Process External Data**. Raw Values do not change. **Save** updates the open plots at once.
+* **Logging:** The export changelog records the purity as **Tracer Purity**. **Export Session** saves it and **Import Session** restores it.
 * **Reference:** [Natural Isotope Correction Algorithm](Reference_Natural_Isotope_Correction.md)
 
 ---
@@ -565,7 +569,7 @@ The **Deconvolution** section of the sidebar, under **Peak window**, shows the s
 
 **File → Process External Data...**, or **Rebuild an export without CDF files…** on the labelled start screen
 
-Rebuild a labelled export from the "Raw Values" (integrated peak areas) of an old experiment, from the legacy MANIC tool (v3.3.0) or a previous MANIC export, when you **do not** have the original raw CDF files (or do not wish to re-integrate them). The rebuild uses the current natural abundance correction and MRRF algorithms.
+Rebuild a labelled export from the "Raw Values" (integrated peak areas) of an old experiment, from the legacy MANIC tool (v3.3.0) or a previous MANIC export, when you **do not** have the original raw CDF files (or do not wish to re-integrate them). The rebuild uses the current natural abundance correction and MRRF algorithms, and the **Tracer purity** set in **Settings → Natural abundance**.
 
 **Prerequisites**
 

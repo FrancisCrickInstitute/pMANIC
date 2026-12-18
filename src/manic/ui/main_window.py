@@ -84,6 +84,7 @@ from manic.processors.display_deconvolution import (
 )
 from manic.processors.eic_processing import get_eics_for_compound
 from manic.processors.integration import calculate_peak_areas
+from manic.processors.natural_abundance_correction import DEFAULT_TRACER_PURITY
 from manic.models.database import clear_database, get_connection, reset_database
 from manic.models.peak_review import get_peak_reviews, set_peak_review
 from manic.models.sample_fit_type import set_sample_fit_type
@@ -192,6 +193,7 @@ class MainWindow(QMainWindow):
 
         self.use_legacy_integration = False  # Time-based by default
         self.preview_nat_abundance = False
+        self.tracer_purity = DEFAULT_TRACER_PURITY
         self.settings_window = None
         self.documentation_window = None
         self._post_load_checklist = None
@@ -1485,6 +1487,7 @@ class MainWindow(QMainWindow):
         if self._validation_provider is None:
             self._validation_provider = DataProvider(
                 use_legacy_integration=self.use_legacy_integration,
+                tracer_purity=self.tracer_purity,
             )
         verdicts = {}
         for sample in samples:
@@ -1577,6 +1580,7 @@ class MainWindow(QMainWindow):
                             eic.intensity,
                             compound,
                             use_corrected=self.graph_view.use_corrected,
+                            tracer_purity=self.tracer_purity,
                         )
                         prepared_displays[(eic.sample_name, eic.compound_name)] = (
                             prepared
@@ -1595,6 +1599,7 @@ class MainWindow(QMainWindow):
                         if self._validation_provider is None:
                             self._validation_provider = DataProvider(
                                 use_legacy_integration=self.use_legacy_integration,
+                                tracer_purity=self.tracer_purity,
                             )
                         self._validation_provider.seed_compound_raw_areas(
                             compound_name,
@@ -2467,6 +2472,7 @@ class MainWindow(QMainWindow):
                 internal_standard_reference_isotope=self.internal_standard_reference_isotope,
                 mass_tolerance=self.mass_tolerance,
                 min_peak_height_ratio=self.min_peak_height_ratio,
+                tracer_purity=self.tracer_purity,
             )
 
             if success:
@@ -2732,6 +2738,8 @@ class MainWindow(QMainWindow):
                 # regeneration fails keeps EICs of one tolerance, not a mix of two.
                 if processing.min_peak_height_ratio is not None:
                     self.apply_min_peak_area_ratio(processing.min_peak_height_ratio)
+                if processing.tracer_purity is not None:
+                    self.apply_tracer_purity(processing.tracer_purity)
                 if processing.mass_tolerance is not None:
                     self.apply_mass_tolerance(processing.mass_tolerance)
             else:
@@ -2793,6 +2801,7 @@ class MainWindow(QMainWindow):
                 out_path,
                 internal_standard=internal_standard,
                 use_legacy_integration=self.use_legacy_integration,
+                tracer_purity=self.tracer_purity,
                 progress_callback=progress_cb,
             )
             progress_dialog.setValue(100)
@@ -3093,6 +3102,19 @@ class MainWindow(QMainWindow):
         )
         self.summary.isotopologue_ratios.set_use_corrected(enabled)
         self.graph_view.set_use_corrected(enabled)
+        self._replot_current_selection()
+
+    def apply_tracer_purity(self, new_value: float) -> None:
+        if new_value == self.tracer_purity:
+            return
+        logger.info(
+            f"Tracer purity changed from {self.tracer_purity:g} to {new_value:g}"
+        )
+        self.tracer_purity = new_value
+        if self._validation_provider is not None:
+            self._validation_provider.set_tracer_purity(new_value)
+        self.summary.isotopologue_ratios.tracer_purity = new_value
+        self.graph_view.tracer_purity = new_value
         self._replot_current_selection()
 
     def apply_internal_standard_reference_isotope(self, index: int) -> None:
@@ -3504,6 +3526,7 @@ class MainWindow(QMainWindow):
             exporter.set_use_legacy_integration(self.use_legacy_integration)
             exporter.set_min_peak_area_ratio(self.min_peak_height_ratio)
             exporter.set_mass_tolerance(self.mass_tolerance)
+            exporter.set_tracer_purity(self.tracer_purity)
             exporter.set_internal_standard_reference_isotope(
                 self.internal_standard_reference_isotope
             )

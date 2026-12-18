@@ -6,6 +6,7 @@ from typing import Dict, List, Optional
 import numpy as np
 
 from manic.processors.natural_abundance_correction import (
+    DEFAULT_TRACER_PURITY,
     NaturalAbundanceCorrectionError,
     NaturalAbundanceCorrector,
 )
@@ -23,13 +24,13 @@ class InMemoryDataProvider:
     raw_data: Dict[sample][compound] = [areas per isotopologue]
     """
 
-    def __init__(self, compounds: List[dict], samples: List[str], raw_data: Dict[str, Dict[str, List[float]]], *, use_legacy_integration: bool = False):
+    def __init__(self, compounds: List[dict], samples: List[str], raw_data: Dict[str, Dict[str, List[float]]], *, use_legacy_integration: bool = False, tracer_purity: float = DEFAULT_TRACER_PURITY):
         self._compounds = compounds
         self._samples = samples
         self._raw = raw_data
         self.use_legacy_integration = use_legacy_integration
         self._corrected_cache: Dict[str, Dict[str, List[float]]] = {}
-        self._corrector = NaturalAbundanceCorrector()
+        self._corrector = NaturalAbundanceCorrector(tracer_purity)
         self._mrrf_cache: Dict[str, Dict[str, float]] = {}
         self._mrrf_assumed: Dict[str, set] = {}
         self._bg_cache: Dict[str, Dict[str, float]] = {}

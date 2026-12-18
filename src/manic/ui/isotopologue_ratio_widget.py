@@ -30,6 +30,7 @@ from manic.processors.display_deconvolution import (
     apply_display_correction,
     integrated_display_areas,
 )
+from manic.processors.natural_abundance_correction import DEFAULT_TRACER_PURITY
 
 from . import theme
 from .chart_header import ChartHeader
@@ -77,6 +78,7 @@ class IsotopologueRatioWidget(QWidget):
 
         self.use_corrected = False
         self.use_legacy = False
+        self.tracer_purity = DEFAULT_TRACER_PURITY
 
         self.chart = QChart()
         self.chart_view = QChartView(self.chart)
@@ -209,6 +211,7 @@ class IsotopologueRatioWidget(QWidget):
                     compound,
                     use_corrected=self.use_corrected,
                     is_multi_trace=eic.intensity.ndim > 1,
+                    tracer_purity=self.tracer_purity,
                 )
             else:
                 isotope_areas = integrated_display_areas(
@@ -217,6 +220,7 @@ class IsotopologueRatioWidget(QWidget):
                     compound,
                     use_corrected=self.use_corrected,
                     use_legacy=self.use_legacy,
+                    tracer_purity=self.tracer_purity,
                 )
             if self.use_corrected and eic.intensity.ndim > 1 and not isotope_areas:
                 # Never plot raw ratios or totals when natural-isotope correction fails.

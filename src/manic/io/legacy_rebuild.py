@@ -12,6 +12,7 @@ from manic.io.compounds_import import CompoundRow, validation_reasons
 from manic.io.legacy_raw_values_reader import read_raw_values_workbook
 from manic.io.in_memory_provider import InMemoryDataProvider
 from manic.processors.eic_correction_manager import uncorrectable_reason
+from manic.processors.natural_abundance_correction import DEFAULT_TRACER_PURITY
 import pandas as pd
 
 from manic.sheet_generators import (
@@ -94,6 +95,7 @@ def rebuild_export_from_files(
     *,
     internal_standard: Optional[str] = None,
     use_legacy_integration: bool = False,
+    tracer_purity: float = DEFAULT_TRACER_PURITY,
     progress_callback=None,
 ) -> bool:
     """
@@ -131,7 +133,8 @@ def rebuild_export_from_files(
                 tbdms=comp.get("tbdms") or 0,
                 meox=comp.get("meox") or 0,
                 me=comp.get("me") or 0,
-            )
+            ),
+            tracer_purity,
         )
         if reason is not None:
             uncorrectable.append(f"{comp['compound_name']} ({reason})")
@@ -140,7 +143,13 @@ def rebuild_export_from_files(
             "Natural abundance correction failed for: " + ", ".join(uncorrectable)
         )
 
-    provider = InMemoryDataProvider(compounds, samples, raw_data, use_legacy_integration=use_legacy_integration)
+    provider = InMemoryDataProvider(
+        compounds,
+        samples,
+        raw_data,
+        use_legacy_integration=use_legacy_integration,
+        tracer_purity=tracer_purity,
+    )
 
     # Lightweight exporter-like context (only needs internal_standard_compound)
     exporter_ctx = SimpleNamespace(internal_standard_compound=internal_standard)

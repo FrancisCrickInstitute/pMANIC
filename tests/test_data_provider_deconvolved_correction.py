@@ -81,6 +81,9 @@ def test_corrected_export_uses_deconvolved_raw_component(empty_db, monkeypatch):
     monkeypatch.setattr(data_provider, "deconvolve_channel_matrix", fake_deconvolve)
 
     class IdentityCorrector:
+        def __init__(self, tracer_purity):
+            pass
+
         def correct_areas(self, areas, *args, **kwargs):
             return np.asarray(areas, dtype=np.float64)
 

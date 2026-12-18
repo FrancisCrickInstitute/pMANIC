@@ -338,6 +338,29 @@ def test_natural_abundance_save_propagates_preview_flag(labelled_window):
     assert labelled_window.summary.isotopologue_ratios.use_corrected is True
 
 
+def test_natural_abundance_save_applies_tracer_purity(labelled_window):
+    labelled_window.open_settings_window()
+    settings = labelled_window.settings_window
+    _select_page(settings, "Natural abundance")
+    page = settings.findChild(NaturalAbundancePage)
+    assert page.purity_spin.value() == 99.0
+    assert not page.is_dirty()
+    page.purity_spin.setValue(20.0)
+    assert page.purity_spin.value() == 50.0
+
+    page.purity_spin.setValue(98.7)
+    assert page.is_dirty()
+    assert labelled_window.tracer_purity == 0.99
+    settings.save_button.click()
+    assert labelled_window.tracer_purity == 0.987
+    assert labelled_window.graph_view.tracer_purity == 0.987
+    assert labelled_window.summary.isotopologue_ratios.tracer_purity == 0.987
+
+    page.load()
+    assert page.purity_spin.value() == 98.7
+    assert not page.is_dirty()
+
+
 def test_a_sidebar_deconvolution_pick_saves_for_the_selected_compound_only(labelled_window):
     _insert_compound("Alanine")
     _insert_compound("Valine")

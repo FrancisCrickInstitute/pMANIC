@@ -654,6 +654,13 @@ class FitMissing(Exception):
     """Raised by a fit cache while a render is probed for the fits it lacks."""
 
 
+class FitNotCached(BaseException):
+    """Ends an export task that needs a fit the caches lack.
+
+    Not an ``Exception``, because a failed fit falls back to the raw trace.
+    """
+
+
 # Fits computed ahead of a render on worker processes (see fit_prefetch), keyed
 # like the caches below; each is consumed once, on its cache miss.
 _prefetched: dict[tuple, FittedComponentModel | None] = {}
@@ -662,7 +669,8 @@ _prefetched_lock = threading.Lock()
 # LRU caches so they cannot race with discard_prefetched() or GUI pops.
 _local_prefetched = threading.local()
 # While this thread's ``keys`` is a list, cache misses record their key there
-# and raise FitMissing. Thread-local so a background export never probes.
+# and raise FitMissing. While its ``cached_only`` is true they raise FitNotCached.
+# Thread-local so a background export never probes a render.
 _probe = threading.local()
 # Thread-local hand-off of candidate seeds and smoothed trace from
 # _deconvolve_matrix into a synchronous cache miss, avoiding recomputing them.
@@ -688,6 +696,8 @@ def _cached_fit(fit, *args) -> FittedComponentModel | None:
     with _prefetched_lock:
         if key in _prefetched:
             return _prefetched.pop(key)
+    if getattr(_probe, "cached_only", False):
+        raise FitNotCached
     keys = getattr(_probe, "keys", None)
     if keys is not None:
         keys.append(key)

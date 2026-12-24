@@ -385,31 +385,29 @@ class DataProvider:
             fit_cache_before = get_deconvolution_fit_cache_info()
 
             # Reuse in-process cached fits built during browsing before sending
-            # remaining misses to worker processes. Skip probing on a cold cache.
+            # remaining misses to worker processes. Skip the check on a cold cache.
             pending_tasks = tasks
             pending_deconv_count = deconv_task_count
             reused_from_cache = 0
             if deconv_task_count > 0 and has_cached_fits():
                 pending_tasks = []
                 pending_deconv_count = 0
-                _deconv._probe.keys = []
+                _deconv._probe.cached_only = True
                 try:
                     for task in tasks:
                         if cancel_exc is not None:
                             break
-                        _deconv._probe.keys.clear()
-                        result = _run_integration(self, use_legacy, task)
-                        if not _deconv._probe.keys:
-                            _record_result(result)
+                        try:
+                            _record_result(_run_integration(self, use_legacy, task))
                             reused_from_cache += 1
-                        else:
+                        except _deconv.FitNotCached:
                             pending_tasks.append(task)
                             if chromatographic_peak_deconvolution_enabled(
                                 task[0]['deconvolution_level']
                             ):
                                 pending_deconv_count += 1
                 finally:
-                    _deconv._probe.keys = None
+                    _deconv._probe.cached_only = False
 
             # The per-window curve fit is GIL-bound (a Python residual driving
             # scipy.least_squares), so threads barely parallelise it. When there

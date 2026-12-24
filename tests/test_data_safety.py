@@ -1,5 +1,7 @@
 """An error while saving or loading leaves what the user already had."""
 
+import json
+
 import pytest
 
 from manic.io.compounds_import import import_compound_excel
@@ -7,7 +9,10 @@ from manic.io.demo_dataset import generate_demo_dataset
 from manic.io.eic_importer import import_eics
 from manic.models.analysis import AnalysisMode
 from manic.models.database import get_connection
+from manic.models.peak_review import get_peak_reviews, set_peak_review
+from manic.models.session_export import import_session_overrides
 from manic.utils.atomic_write import atomic_write
+from manic.validation.peak_verdict import PeakReview
 
 
 def test_unreadable_file_refuses_the_whole_folder(empty_db):
@@ -32,3 +37,21 @@ def test_failed_write_keeps_the_old_file(tmp_path):
     with atomic_write(path) as partial:
         partial.write_text("new")
     assert path.read_text() == "new"
+
+
+def test_failed_session_import_changes_nothing(tmp_path):
+    with get_connection() as conn:
+        conn.execute("INSERT INTO compounds (compound_name, retention_time, mass0) VALUES ('A', 1, 100)")
+        conn.execute("INSERT INTO samples (sample_name) VALUES ('s')")
+    set_peak_review("A", "s", PeakReview.ACCEPTED)
+    session = {
+        "compounds": [{"compound_name": "A", "deleted": 1}],
+        "peak_reviews": [{"compound_name": "A", "sample_name": "s", "review": "rejected"}],
+        "session_overrides": [{"compound_name": "A", "sample_name": "s", "retention_time": 1.1}],
+    }
+    path = tmp_path / "session.json"
+    path.write_text(json.dumps(session))
+    assert import_session_overrides(str(path)) == (False, False)
+    assert get_peak_reviews() == {("A", "s"): PeakReview.ACCEPTED}
+    with get_connection() as conn:
+        assert conn.execute("SELECT deleted FROM compounds").fetchone()[0] == 0

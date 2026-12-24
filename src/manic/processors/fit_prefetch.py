@@ -50,7 +50,7 @@ def _noop() -> None:
     return None
 
 
-def _exit_with_parent() -> None:
+def _start_worker() -> None:
     """Runs in each worker: a crashed or force-quit app must not leave its workers behind."""
 
     def wait() -> None:
@@ -58,6 +58,8 @@ def _exit_with_parent() -> None:
         os._exit(0)
 
     threading.Thread(target=wait, daemon=True).start()
+    # The fit code imports SciPy on first use, which the first plot would wait for.
+    from scipy import optimize, signal, special  # noqa: F401
 
 
 def pool_worker_count() -> int:
@@ -73,7 +75,7 @@ def start_pool() -> ProcessPoolExecutor:
             _pool = ProcessPoolExecutor(
                 max_workers=workers,
                 mp_context=get_context("spawn"),
-                initializer=_exit_with_parent,
+                initializer=_start_worker,
             )
             for _ in range(workers):
                 _pool.submit(_noop)

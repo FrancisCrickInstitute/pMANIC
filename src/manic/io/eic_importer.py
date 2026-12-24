@@ -13,7 +13,13 @@ from manic.io.cdf_reader import read_cdf_file
 from manic.io.compound_reader import Compound, read_compound
 from manic.models.database import get_connection
 from manic.models.session_activity import PendingRegeneration, SessionActivityService
-from manic.processors.eic_calculator import EIC, EmptyRtWindowError, extract_eic
+from manic.processors.eic_calculator import (
+    EIC,
+    EmptyRtWindowError,
+    _extract_eic_with_times,
+    extract_eic,
+    nominal_masses,
+)
 from manic.io.tic_reader import _store_tic_data_with_conn
 from manic.io.ms_reader import _compress_array, _store_ms_data_batch_with_conn
 
@@ -183,6 +189,7 @@ def _extract_all_eics_for_file(
     # Calculate scan times in minutes once, reuse for all compounds in this file
     # This vectorized approach eliminates redundant array operations
     times = cdf_data.scan_time / 60.0
+    file_nominal = nominal_masses(cdf_data.mass, mass_tol)
 
     # Process each compound using cached CDF data and pre-computed time array
     for i, target in enumerate(compounds):
@@ -191,8 +198,7 @@ def _extract_all_eics_for_file(
             # Treat the caller's rt_window as a minimum rather than silently
             # clipping compounds whose configured offsets are wider.
             target_rt_window = max(float(rt_window), target.required_rt_window)
-            # Use optimized extraction algorithm that leverages cached computations
-            eic = _extract_eic_optimized(
+            eic = _extract_eic_with_times(
                 target.compound_name,
                 target.retention_time,
                 target.mass0,
@@ -202,6 +208,7 @@ def _extract_all_eics_for_file(
                 target_rt_window,
                 target.label_atoms,
                 target.target_mzs,
+                file_nominal,
             )
 
             # Prepare compressed data tuple for batch database insertion
@@ -228,66 +235,6 @@ def _extract_all_eics_for_file(
             progress_cb(done, total_work)
 
     return eic_batch, skipped_count
-
-
-def _extract_eic_optimized(
-    compound_name,
-    t_r,
-    target_mz,
-    cdf,
-    times,
-    mass_tol,
-    rt_window,
-    label_atoms,
-    target_mzs=None,
-):
-    """
-    MEMORY-OPTIMIZED EIC extraction algorithm with pre-computed time arrays.
-
-    This optimized version eliminates redundant computation by reusing the pre-calculated
-    time array across all compounds for a single CDF file. The core algorithm remains
-    identical to the original extract_eic() function, ensuring identical results.
-
-    Key Optimization:
-    - Original: Converts cdf.scan_time/60.0 for every compound (~1-2ms per compound)
-    - Optimized: Reuses single time array calculation across all compounds
-    - Savings: For 100 compounds = ~100-200ms saved per file
-
-    Algorithm:
-    1. Use pre-computed time array to find scans within retention time window
-    2. Extract mass and intensity data for relevant scans using vectorized operations
-    3. Apply isotopologue-aware peak integration using numpy.bincount()
-    4. Return structured EIC data identical to original implementation
-
-    Args:
-        compound_name: Target compound identifier
-        t_r: Expected retention time (minutes)
-        target_mz: Target m/z for M+0 isotopologue
-        cdf: Pre-loaded CDF file data structure
-        times: PRE-COMPUTED scan times in minutes (optimization parameter)
-        mass_tol: Mass tolerance offset for MANIC's asymmetric matching method (Da)
-        rt_window: Retention time search window (±minutes)
-        label_atoms: Number of labeled atoms for isotopologue analysis
-
-    Returns:
-        EIC: Structured object containing time series and intensity data
-
-    Raises:
-        EmptyRtWindowError: If no scans found within specified RT window
-    """
-    from manic.processors.eic_calculator import _extract_eic_with_times
-
-    return _extract_eic_with_times(
-        compound_name,
-        t_r,
-        target_mz,
-        cdf,
-        times,
-        mass_tol,
-        rt_window,
-        label_atoms,
-        target_mzs,
-    )
 
 
 def _extract_ms_at_retention_times(cdf, retention_times, tolerance=0.1):

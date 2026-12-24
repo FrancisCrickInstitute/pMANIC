@@ -46,6 +46,11 @@ def extract_eic(
     )
 
 
+def nominal_masses(mass, mass_tol: float) -> np.ndarray:
+    """The whole m/z each point counts towards."""
+    return np.floor((mass - mass_tol) + 0.5).astype(np.int32)
+
+
 def _extract_eic_with_times(
     compound_name: str,
     t_r: float,
@@ -56,8 +61,13 @@ def _extract_eic_with_times(
     rt_window: float,
     label_atoms: int = 0,
     target_mzs: Sequence[float] | None = None,
+    file_nominal: np.ndarray | None = None,
 ) -> EIC:
-    """Shared extraction kernel for direct and cached-time import paths."""
+    """Shared extraction kernel for one compound, or many from the same file.
+
+    ``file_nominal`` holds ``nominal_masses`` of the whole file, so that many
+    compounds share them.
+    """
 
     label_atoms = int(label_atoms) if label_atoms else 0
     times = np.asarray(times, dtype=np.float64)
@@ -75,7 +85,6 @@ def _extract_eic_with_times(
     else:
         ends = np.append(cdf.scan_index[idx[1:]], len(cdf.mass))
 
-    start_end_array = np.array([starts, ends]).T
     # A masked scan index cannot bound a slice, so it keeps the per-scan path too.
     plain = not any(
         np.ma.isMaskedArray(values) for values in (cdf.mass, cdf.intensity, starts, ends)
@@ -83,19 +92,19 @@ def _extract_eic_with_times(
     if plain and np.array_equal(starts[1:], ends[:-1]):
         # Consecutive scans are one contiguous run of points: slice it once.
         # Masked arrays keep the per-scan path, which concatenates them unmasked.
-        all_relevant_mass = cdf.mass[starts[0] : ends[-1]]
-        all_relevant_intensity = cdf.intensity[starts[0] : ends[-1]]
-        scan_indices = np.repeat(np.arange(len(idx), dtype=int), ends - starts)
+        window = slice(starts[0], ends[-1])
+        intensity = cdf.intensity[window]
+        nominal = (
+            nominal_masses(cdf.mass[window], mass_tol)
+            if file_nominal is None
+            else file_nominal[window]
+        )
+        scan_ends = ends - starts[0]
     else:
-        all_relevant_mass = np.concatenate(
-            [cdf.mass[s:e] for s, e in start_end_array]
-        )
-        all_relevant_intensity = np.concatenate(
-            [cdf.intensity[s:e] for s, e in start_end_array]
-        )
-        scan_indices = np.concatenate(
-            [np.full(e - s, i, dtype=int) for i, (s, e) in enumerate(start_end_array)]
-        )
+        scans = np.array([starts, ends]).T
+        nominal = nominal_masses(np.concatenate([cdf.mass[s:e] for s, e in scans]), mass_tol)
+        intensity = np.concatenate([cdf.intensity[s:e] for s, e in scans])
+        scan_ends = np.cumsum(scans[:, 1] - scans[:, 0])
 
     num_scans = len(idx)
     if target_mzs is None:
@@ -107,14 +116,17 @@ def _extract_eic_with_times(
 
     num_channels = int(target_mzs_array.size)
     intensities_arr = np.zeros((num_channels, num_scans), dtype=np.float64)
-    target_mzs_int = np.floor(target_mzs_array + 0.5).astype(int)
-    rounded_masses = np.floor((all_relevant_mass - mass_tol) + 0.5).astype(int)
+    targets = np.floor(target_mzs_array + 0.5).astype(np.int32)
 
-    for channel_index in range(num_channels):
-        target_int = target_mzs_int[channel_index]
-        mask = rounded_masses == target_int
+    # Only the points between the lowest and highest channel can count.
+    points = np.flatnonzero((nominal >= targets.min()) & (nominal <= targets.max()))
+    nominal = nominal[points]
+    intensity = intensity[points]
+    scan_of = np.searchsorted(scan_ends, points, side="right")
+    for channel_index, target in enumerate(targets):
+        hits = nominal == target
         intensities_arr[channel_index] = np.bincount(
-            scan_indices[mask], all_relevant_intensity[mask], minlength=num_scans
+            scan_of[hits], intensity[hits], minlength=num_scans
         )
 
     return EIC(

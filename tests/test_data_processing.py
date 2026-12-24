@@ -14,8 +14,11 @@ from manic.io.cdf_data_extractor import (
     ensure_ms_data_for_time,
 )
 from manic.io.cdf_reader import CdfFileData
-from manic.io.eic_importer import _extract_eic_optimized
-from manic.processors.eic_calculator import extract_eic
+from manic.processors.eic_calculator import (
+    _extract_eic_with_times,
+    extract_eic,
+    nominal_masses,
+)
 from manic.processors.integration import calculate_peak_areas
 import manic.processors.eic_processing as eic_processing
 
@@ -165,7 +168,7 @@ def test_optimized_extraction_matches_canonical_path(label_atoms, target_mzs):
     }
 
     canonical = extract_eic(**kwargs)
-    optimized = _extract_eic_optimized(
+    optimized = _extract_eic_with_times(
         "TestCmp",
         1.2,
         100.0,
@@ -175,6 +178,7 @@ def test_optimized_extraction_matches_canonical_path(label_atoms, target_mzs):
         0.5,
         label_atoms,
         target_mzs,
+        nominal_masses(cdf.mass, 0.2),
     )
 
     assert np.array_equal(optimized.time, canonical.time)

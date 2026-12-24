@@ -77,6 +77,10 @@ CREATE TABLE IF NOT EXISTS eic (
 CREATE INDEX IF NOT EXISTS idx_eic_compound_sample
           ON eic(compound_name, sample_name);
 
+-- A reload replaces one sample's EICs at a time.
+CREATE INDEX IF NOT EXISTS idx_eic_sample
+          ON eic(sample_name);
+
 -- TIC chromatograms (one compressed row per sample) ---------------
 CREATE TABLE IF NOT EXISTS tic_data (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,

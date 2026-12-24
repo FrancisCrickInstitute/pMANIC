@@ -2868,28 +2868,14 @@ class MainWindow(QMainWindow):
             self.toolbar.integration.clear_display_windows()
             active_compounds = list_compound_names()
             active_samples = list_active_samples()
-            self.toolbar.update_compound_list(active_compounds)
-            self.toolbar.update_sample_list(active_samples)
+            # Each list plots when it is refilled; plot once, when both are.
+            with QSignalBlocker(self.toolbar):
+                self.toolbar.update_compound_list(active_compounds)
+                self.toolbar.update_sample_list(active_samples)
             self._clear_inactive_internal_standard(active_compounds)
 
-            selected_compound = self.toolbar.get_selected_compound()
-            selected_samples = self.toolbar.get_selected_samples()
-            has_compound = (
-                bool(active_compounds)
-                and bool(selected_compound)
-                and not selected_compound.startswith("- No")
-            )
-            has_samples = (
-                bool(active_samples)
-                and bool(selected_samples)
-                and not any(s.startswith("- No") for s in selected_samples)
-            )
-
-            if has_compound and has_samples:
-                self.on_samples_selected(selected_samples)
-            elif has_compound:
-                self._show_no_samples(selected_compound)
-            else:
+            self.on_compound_selected(self.toolbar.get_selected_compound())
+            if not active_compounds:
                 self.graph_view.clear_all_plots()
                 self.summary.clear()
                 self.toolbar.integration.populate_fields(None)

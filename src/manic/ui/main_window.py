@@ -92,9 +92,9 @@ from manic.validation.peak_verdict import PeakReview, PeakVerdict
 from manic.processors.fit_prefetch import (
     cancel_background_prefetch,
     discard_prefetched,
-    prefetch_display_fits,
     prefetch_display_fits_async,
     start_pool,
+    stream_displays,
 )
 from manic.ui.graphs import GraphView
 from manic.ui.plot_tile import LARGE_TILE, TILE_GAP
@@ -181,7 +181,6 @@ class MainWindow(QMainWindow):
         self.about_action = None
 
         self.mass_tolerance = 0.2
-        self._reusing_fits = False
 
         # Minimum peak area ratio setting (fraction of internal std reference peak)
         self.min_peak_height_ratio = DEFAULT_MIN_PEAK_HEIGHT_RATIO
@@ -1570,29 +1569,20 @@ class MainWindow(QMainWindow):
                 compound_reads_cached(compound_name, samples)
             )
             eics = get_eics_for_compound(compound_name, samples)
-            ready = {}
-            if not self._reusing_fits:
-                ready = prefetch_display_fits(
-                    compound_name,
-                    samples,
-                    use_corrected=self.graph_view.use_corrected,
-                    eics=eics,
-                )
             with measure_time("total_plotting_speed"):
                 prepared_displays = {}
                 raw_areas_by_sample: dict[str, list[float]] = {}
-                compounds_by_sample: dict[str, object] = {}
-                for eic in eics:
-                    compound = read_compound_with_session(
-                        eic.compound_name, eic.sample_name
-                    )
-                    compounds_by_sample[eic.sample_name] = compound
-                    prepared = ready.get(eic.sample_name) or plot_display(
-                        eic.time,
-                        eic.intensity,
-                        compound,
-                        use_corrected=self.graph_view.use_corrected,
-                    )
+                compounds = [
+                    read_compound_with_session(eic.compound_name, eic.sample_name)
+                    for eic in eics
+                ]
+                compounds_by_sample = {
+                    eic.sample_name: compound for eic, compound in zip(eics, compounds)
+                }
+                displays = stream_displays(
+                    eics, compounds, use_corrected=self.graph_view.use_corrected
+                )
+                for eic, compound, prepared in zip(eics, compounds, displays):
                     prepared_displays[(eic.sample_name, eic.compound_name)] = (
                         prepared
                     )
@@ -1976,12 +1966,7 @@ class MainWindow(QMainWindow):
 
     def on_samples_selected(self, samples_selected):
         compound = self.toolbar.get_selected_compound()
-        # Re-selecting samples of the compound on screen reuses its cached fits.
-        self._reusing_fits = compound == self.graph_view.get_current_compound()
-        try:
-            self.on_plot_button(compound, samples_selected)
-        finally:
-            self._reusing_fits = False
+        self.on_plot_button(compound, samples_selected)
 
     def focus_on_samples(self, names: list[str]) -> None:
         self.toolbar.set_selected_samples(names)

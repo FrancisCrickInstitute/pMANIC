@@ -497,20 +497,17 @@ def _deconvolve_matrix(
         if window_matrix.shape[0] == 1
         else np.sum(window_matrix, axis=0)
     )
-    if _too_messy_to_fit(summed_window, min_smoothness):
+    window_bytes = window_matrix.tobytes()
+    window_key = (window_bytes, params, min_smoothness)
+    prepared = _probed_windows.pop(window_key, None)
+    if prepared is None:
+        prepared = _prepare_window(window_matrix, summed_window, params, min_smoothness)
+        if getattr(_probe, "keys", None) is not None:
+            _probed_windows[window_key] = prepared
+    if not prepared:
         fitted = None
     else:
-        smoothed_summed = (
-            _smooth(summed_window, params.smooth_points)
-            if summed_window.size >= 3 and float(np.max(summed_window)) > 0
-            else None
-        )
-        window_bytes = window_matrix.tobytes()
-        _local_fit_context.smoothed = (window_matrix, params.smooth_points, smoothed_summed)
-        try:
-            seed_indices = _candidate_peak_indices(window_matrix, params)
-        finally:
-            _local_fit_context.smoothed = None
+        seed_indices, smoothed_summed = prepared
         _local_fit_context.entry = (
             window_bytes,
             tuple(seed_indices),
@@ -650,6 +647,27 @@ def _deconvolve_matrix(
     )
 
 
+def _prepare_window(
+    window_matrix: np.ndarray,
+    summed_window: np.ndarray,
+    params: ChromatographicPeakDeconvolutionParameters,
+    min_smoothness: float | None,
+) -> tuple[()] | tuple[list[int], np.ndarray | None]:
+    """The seed peaks and smoothed trace a fit starts from; empty when it is too messy to fit."""
+    if _too_messy_to_fit(summed_window, min_smoothness):
+        return ()
+    smoothed_summed = (
+        _smooth(summed_window, params.smooth_points)
+        if summed_window.size >= 3 and float(np.max(summed_window)) > 0
+        else None
+    )
+    _local_fit_context.smoothed = (window_matrix, params.smooth_points, smoothed_summed)
+    try:
+        return _candidate_peak_indices(window_matrix, params), smoothed_summed
+    finally:
+        _local_fit_context.smoothed = None
+
+
 class FitMissing(Exception):
     """Raised by a fit cache while a render is probed for the fits it lacks."""
 
@@ -665,6 +683,8 @@ class FitNotCached(BaseException):
 # like the caches below; each is consumed once, on its cache miss.
 _prefetched: dict[tuple, FittedComponentModel | None] = {}
 _prefetched_lock = threading.Lock()
+# Windows a probe prepared, for the render that follows it; cleared with the fits above.
+_probed_windows: dict[tuple, tuple] = {}
 # Thread-local single-entry hand-off used when background callbacks seed the
 # LRU caches so they cannot race with discard_prefetched() or GUI pops.
 _local_prefetched = threading.local()

@@ -1,5 +1,6 @@
 import logging
 import os
+import sqlite3
 from contextlib import ExitStack, nullcontext
 from pathlib import Path
 
@@ -1509,8 +1510,13 @@ class MainWindow(QMainWindow):
         for toast in self.statusBar().findChildren(ToastNotification):
             if toast.property("refusal"):
                 toast.close()
-        for sample_name in sample_names:
-            set_peak_review(compound_name, sample_name, review)
+        try:
+            set_peak_review(compound_name, sample_names, review)
+        except sqlite3.Error as exc:
+            self._show_message(
+                "critical", "Review Not Saved", "The review could not be saved. Nothing changed.", str(exc)
+            )
+            return
         samples = self.graph_view.get_current_samples()
         self.graph_view.apply_peak_verdicts(self._peak_verdicts(compound_name, samples))
 

@@ -1,6 +1,7 @@
 """An error while saving or loading leaves what the user already had."""
 
 import json
+import sqlite3
 
 import pytest
 
@@ -55,3 +56,14 @@ def test_failed_session_import_changes_nothing(tmp_path):
     assert get_peak_reviews() == {("A", "s"): PeakReview.ACCEPTED}
     with get_connection() as conn:
         assert conn.execute("SELECT deleted FROM compounds").fetchone()[0] == 0
+
+
+def test_review_is_saved_for_every_sample_or_none():
+    with get_connection() as conn:
+        conn.execute(
+            "CREATE TRIGGER full BEFORE INSERT ON peak_review WHEN NEW.sample_name = 'b' "
+            "BEGIN SELECT RAISE(ABORT, 'disk full'); END"
+        )
+    with pytest.raises(sqlite3.Error):
+        set_peak_review("A", ["a", "b"], PeakReview.REJECTED)
+    assert get_peak_reviews() == {}

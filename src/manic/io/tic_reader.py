@@ -5,12 +5,12 @@ Stores one zlib-compressed float64 pair per sample for detailed plot views.
 """
 
 import logging
-import zlib
 from dataclasses import dataclass
 from typing import Optional
 
 import numpy as np
 
+from manic.io.ms_reader import _compress_array, _decompress_array
 from manic.models.database import get_connection
 
 logger = logging.getLogger(__name__)
@@ -27,14 +27,6 @@ class TICData:
         """Ensure arrays are numpy arrays."""
         self.time = np.asarray(self.time)
         self.intensity = np.asarray(self.intensity)
-
-
-def _compress_array(arr: np.ndarray) -> bytes:
-    return zlib.compress(np.ascontiguousarray(arr, dtype=np.float64).tobytes())
-
-
-def _decompress_array(blob: bytes) -> np.ndarray:
-    return np.frombuffer(zlib.decompress(blob), dtype=np.float64).copy()
 
 
 def _unmasked_pair(

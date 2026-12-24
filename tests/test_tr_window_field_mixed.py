@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from manic.io.eic_importer import _compress
+from manic.io.eic_importer import _compress_array
 from manic.models import database
 from manic.ui.integration_window_widget import IntegrationWindow
 
@@ -23,7 +23,7 @@ def window(qapp):
             conn.execute(
                 "INSERT INTO eic (sample_name, compound_name, x_axis, y_axis, rt_window) "
                 "VALUES (?, 'Glucose', ?, ?, ?)",
-                (sample, _compress(time), _compress(np.ones(3)), rt_window),
+                (sample, _compress_array(time), _compress_array(np.ones(3)), rt_window),
             )
     widget = IntegrationWindow()
     widget.populate_fields_from_plots("Glucose", ["s2"], ["s1", "s2"])

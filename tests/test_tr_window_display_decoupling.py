@@ -16,7 +16,7 @@ from manic.constants import (
     minimum_extract_rt_window,
 )
 from manic.io.eic_importer import (
-    _compress,
+    _compress_array,
     eic_needs_reextraction,
     regenerate_compound_eics,
     samples_needing_reextraction,
@@ -154,7 +154,7 @@ def _seed_compound_with_neighbour(
                 "INSERT INTO eic "
                 "(sample_name, compound_name, x_axis, y_axis, rt_window, extraction_rt) "
                 "VALUES (?, ?, ?, ?, ?, ?)",
-                (sample_name, compound, _compress(t), _compress(y), stored_window, rt),
+                (sample_name, compound, _compress_array(t), _compress_array(y), stored_window, rt),
             )
         conn.commit()
 

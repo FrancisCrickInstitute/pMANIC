@@ -1,6 +1,5 @@
 import logging
 import time
-import zlib
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -16,7 +15,7 @@ from manic.models.database import get_connection
 from manic.models.session_activity import PendingRegeneration, SessionActivityService
 from manic.processors.eic_calculator import EIC, EmptyRtWindowError, extract_eic
 from manic.io.tic_reader import _store_tic_data_with_conn
-from manic.io.ms_reader import _store_ms_data_batch_with_conn
+from manic.io.ms_reader import _compress_array, _store_ms_data_batch_with_conn
 
 logger = logging.getLogger(__name__)
 
@@ -61,18 +60,6 @@ def _extract_rt_window_covering_offsets(
 
 
 # ─────────────────────────── Utility Functions ────────────────────────────
-def _compress(arr: np.ndarray) -> bytes:
-    """Compress numpy array to optimized byte stream for database storage.
-
-    Args:
-        arr: Input numpy array to compress
-
-    Returns:
-        Zlib-compressed bytes in float64 format
-    """
-    return zlib.compress(arr.astype(np.float64).tobytes())
-
-
 def _iter_compounds(conn, include_deleted: bool = False):
     """Iterate over compounds in the database.
 
@@ -222,8 +209,8 @@ def _extract_all_eics_for_file(
             eic_data = (
                 eic.sample_name,  # Sample identifier
                 eic.compound_name,  # Compound identifier
-                _compress(eic.time),  # Compressed time array (zlib)
-                _compress(eic.intensity),  # Compressed intensity array (zlib)
+                _compress_array(eic.time),  # Compressed time array (zlib)
+                _compress_array(eic.intensity),  # Compressed intensity array (zlib)
                 target_rt_window,  # Retention time window used for extraction
                 target.retention_time,
             )
@@ -762,8 +749,8 @@ def regenerate_compound_eics(
                     (
                         sample_name,
                         compound_name,
-                        _compress(eic.time),
-                        _compress(eic.intensity),
+                        _compress_array(eic.time),
+                        _compress_array(eic.intensity),
                         tr_windows[sample_name],
                         retention_times[sample_name],
                     ),

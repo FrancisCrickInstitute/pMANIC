@@ -31,7 +31,9 @@ class MSData:
 
 
 def _compress_array(arr: np.ndarray) -> bytes:
-    return zlib.compress(np.ascontiguousarray(arr, dtype=np.float64).tobytes())
+    # Level 0 only wraps the bytes: deflating noisy float64 traces saves little
+    # and took over half of an import. Older databases hold deflated blobs.
+    return zlib.compress(np.ascontiguousarray(arr, dtype=np.float64).tobytes(), 0)
 
 
 def _decompress_array(blob: bytes) -> np.ndarray:

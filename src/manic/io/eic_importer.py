@@ -1,6 +1,7 @@
 import logging
 import time
 import zlib
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -414,6 +415,9 @@ def import_eics(
     cdf_files = [p for p in directory.iterdir() if p.suffix.lower() == ".cdf"]
     if not cdf_files:
         raise FileNotFoundError("No .CDF files found in the selected directory.")
+    repeated = [n for n, count in Counter(p.stem for p in cdf_files).items() if count > 1]
+    if repeated:
+        raise ValueError(f"More than one CDF file for: {', '.join(sorted(repeated))}")
 
     # Retrieve all active compounds for processing
     with get_connection() as conn:

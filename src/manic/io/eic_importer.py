@@ -440,22 +440,22 @@ def import_eics(
     # then explicitly clears data before loading the next file.
     # ============================================================================
 
-    for cdf_path in cdf_files:
-        # Load CDF file once per file, then process all compounds
-        # This approach minimizes file I/O operations
-        cdf_data = read_cdf_file(cdf_path)
+    # One transaction for the folder: a file that cannot be read leaves nothing behind.
+    with get_connection() as conn:
+        for cdf_path in cdf_files:
+            # Load CDF file once per file, then process all compounds
+            # This approach minimizes file I/O operations
+            cdf_data = read_cdf_file(cdf_path)
 
-        try:
-            # Extract all EICs for this file using batch processing and vectorized operations
-            eic_batch, skipped_count = _extract_all_eics_for_file(
-                cdf_data, compounds, mass_tol, rt_window, progress_cb, done, total_work
-            )
-            done += len(
-                compounds
-            )  # Update progress counter for all processed compounds
+            try:
+                # Extract all EICs for this file using batch processing and vectorized operations
+                eic_batch, skipped_count = _extract_all_eics_for_file(
+                    cdf_data, compounds, mass_tol, rt_window, progress_cb, done, total_work
+                )
+                done += len(
+                    compounds
+                )  # Update progress counter for all processed compounds
 
-            # Database transaction: Process all data for current file in single connection
-            with get_connection() as conn:
                 # Register sample in database (idempotent operation)
                 conn.execute(
                     "INSERT OR IGNORE INTO samples "
@@ -500,10 +500,10 @@ def import_eics(
                     )
                     inserted += len(eic_batch)
 
-        finally:
-            # CDF files can be 500MB-2GB each. The arrays hold no reference cycles,
-            # so dropping the last reference frees them without a gc.collect().
-            del cdf_data
+            finally:
+                # CDF files can be 500MB-2GB each. The arrays hold no reference cycles,
+                # so dropping the last reference frees them without a gc.collect().
+                del cdf_data
 
     # Report additional data storage statistics
     if tic_count > 0 or ms_count > 0:

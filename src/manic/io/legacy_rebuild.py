@@ -66,18 +66,19 @@ def _read_compounds_as_dicts(filepath: str) -> list[dict]:
                 'mass0': float(row['mass0']),
                 'loffset': float(row['loffset']),
                 'roffset': float(row['roffset']),
-                'label_atoms': int(row['labelatoms']),
+                'label_atoms': row['labelatoms'],
                 'formula': get_opt('formula'),
                 'label_type': get_opt('labeltype', 'C') or 'C',
-                'tbdms': int(get_opt('tbdms', 0) or 0),
-                'meox': int(get_opt('meox', 0) or 0),
-                'me': int(get_opt('me', 0) or 0),
+                'tbdms': get_opt('tbdms', 0),
+                'meox': get_opt('meox', 0),
+                'me': get_opt('me', 0),
                 'amount_in_std_mix': float(get_opt('amountinstdmix', None)) if pd.notna(get_opt('amountinstdmix', float('nan'))) else None,
                 'int_std_amount': float(get_opt('intstdamount', None)) if pd.notna(get_opt('intstdamount', float('nan'))) else None,
                 'mm_files': get_opt('mmfiles', None),
             }
             # The same checks as the compound list import; a refused row is never skipped.
-            CompoundRow(**compound)
+            checked = CompoundRow(**compound)
+            compound.update({k: getattr(checked, k) for k in ("label_atoms", "tbdms", "meox", "me")})
             out.append(compound)
         except ValidationError as exc:
             errors.append(f"{where}: {validation_reasons(exc)}")
@@ -106,10 +107,13 @@ def rebuild_export_from_files(
 
     # The reader gives every sample the same columns, so any sample shows the count.
     first = next(iter(raw_data.values()), {})
+    absent = [c['compound_name'] for c in compounds if c['compound_name'] not in first]
+    if absent:
+        raise ValueError("Not in the Raw Values workbook: " + ", ".join(absent))
     mismatched = []
     for comp in compounds:
         name, expected = comp['compound_name'], comp['label_atoms'] + 1
-        if name in first and len(first[name]) != expected:
+        if len(first[name]) != expected:
             mismatched.append(f"{name} (expected {expected}, found {len(first[name])})")
     if mismatched:
         raise ValueError(

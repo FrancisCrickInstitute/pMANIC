@@ -3,6 +3,7 @@
 import json
 
 import numpy as np
+import pandas as pd
 import pytest
 from netCDF4 import Dataset
 
@@ -10,6 +11,7 @@ from manic.io.cdf_reader import read_cdf_file
 from manic.io.compounds_import import import_compound_excel, taken_compound_names
 from manic.io.demo_dataset import generate_demo_dataset
 from manic.io.eic_importer import import_eics
+from manic.io.legacy_rebuild import rebuild_export_from_files
 from manic.models.analysis import AnalysisMode
 from manic.models.session_export import import_session_overrides
 
@@ -92,3 +94,15 @@ def test_session_with_an_impossible_window_is_refused(tmp_path, change):
     path = tmp_path / "session.json"
     path.write_text(json.dumps({"compounds": [], "session_overrides": [{**window, **change}]}))
     assert import_session_overrides(str(path)) == (False, False)
+
+
+@pytest.mark.parametrize("samples, compound, reason", [(["s", "s"], "A", "more than once"), (["s"], "B", "A")])
+def test_external_data_must_match_its_list(tmp_path, samples, compound, reason):
+    rows = [["Compound Name", None, compound], ["Mass", None, 100], ["Isotope", None, 0], ["tR", None, 1.0]]
+    rows += [[None, sample, 5.0] for sample in samples]
+    pd.DataFrame(rows).to_excel(tmp_path / "raw.xlsx", sheet_name="Raw Values", header=False, index=False)
+    (tmp_path / "list.csv").write_text("name,tR,Mass0,lOffset,rOffset,LabelAtoms\nA,1,100,0.1,0.1,0\n")
+    with pytest.raises(ValueError, match=reason):
+        rebuild_export_from_files(
+            str(tmp_path / "list.csv"), str(tmp_path / "raw.xlsx"), str(tmp_path / "out.xlsx")
+        )

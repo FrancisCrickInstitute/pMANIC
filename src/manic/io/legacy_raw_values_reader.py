@@ -86,6 +86,8 @@ def read_raw_values_workbook(path: str) -> tuple[List[str], Dict[str, Dict[str, 
         if pd.isna(sample):
             continue
         sample = str(sample)
+        if sample in raw_data:
+            raise RawValuesFormatError(f"Sample '{sample}' is listed more than once.")
         samples.append(sample)
         raw_data[sample] = {}
 

@@ -222,9 +222,10 @@ def _extract_all_eics_for_file(
             # looking like a compound with no scans.
             skipped_count += 1
 
-        # Maintain original progress reporting behavior for GUI consistency
-        if progress_cb:
-            progress_cb(done_so_far + i + 1, total_work)
+        # Each call repaints a dialog, so report only a new whole percentage.
+        done = done_so_far + i + 1
+        if progress_cb and done * 100 // total_work > (done - 1) * 100 // total_work:
+            progress_cb(done, total_work)
 
     return eic_batch, skipped_count
 

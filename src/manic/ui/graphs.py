@@ -5,7 +5,7 @@ from typing import Dict, List, Optional, Sequence, Set
 
 import numpy as np
 from PySide6.QtCharts import QChart, QChartView, QLineSeries, QValueAxis
-from PySide6.QtCore import QEvent, QMargins, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, QMargins, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication,
@@ -715,9 +715,14 @@ class GraphView(QWidget):
                 # synchronous relayout of every card. Updates are suspended around
                 # the redraw, so all tiles paint together when re-enabled.
                 self._place_tiles(force=True)
-                for container in plot_containers:
-                    if container.isHidden():
-                        container.show()
+                # An enabled layout lays the whole grid out again at every show().
+                self._layout.setEnabled(False)
+                try:
+                    for container in plot_containers:
+                        if container.isHidden():
+                            container.show()
+                finally:
+                    self._layout.setEnabled(True)
                 self._hide_unused_tiles()
 
             if same_compound:
@@ -732,6 +737,7 @@ class GraphView(QWidget):
             self._paint_focus()
             self._update_selection_summary()
             self._layout.activate()
+            self._settle_charts()
             if same_compound and self.get_selected_samples() != kept_selection:
                 self.selection_changed.emit(self.get_selected_samples())
 
@@ -743,6 +749,16 @@ class GraphView(QWidget):
             if grid_host is not None:
                 grid_host.setUpdatesEnabled(True)
             self._place_note_editor()
+
+    def _settle_charts(self) -> None:
+        """Lay every chart out now, while the grid's updates are suspended. Left to the event
+        loop, each chart's layout repaints the window, so every tile is painted three times."""
+        for plot in self._current_plots:
+            chart = plot.chart()
+            # The first pass can change the time ticks to suit the new plot width.
+            for _ in range(2):
+                QCoreApplication.sendPostedEvents(chart, QEvent.LayoutRequest)
+            QCoreApplication.sendPostedEvents(chart.scene(), QEvent.MetaCall)
 
     def set_display_tr_window(
         self, compound_name: str, tr_window: float | None
@@ -811,10 +827,9 @@ class GraphView(QWidget):
             (width - TILE_GAP * (cols - 1)) / cols,
             row_height or (height - TILE_GAP * (rows - 1)) / max(rows, 1),
         )
-        if text_size != self._text_size:
-            self._text_size = text_size
-            for tile in self._container_pool:
-                self._apply_text_size(tile)
+        self._text_size = text_size
+        for tile in tiles:
+            self._apply_text_size(tile)
         if not force and shape == self._grid_shape:
             return
         self._grid_shape = shape
@@ -1785,7 +1800,8 @@ class GraphView(QWidget):
 
     def _return_containers_to_pool(self):
         """Return current tiles to the pool without destroying their attached series."""
-        for plot in self._current_plots:
+        # Last tile first, so the pool hands each tile back at the place, and size, it had.
+        for plot in reversed(self._current_plots):
             plot.set_selected(False)
 
             container = plot.parent()

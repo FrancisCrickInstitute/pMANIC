@@ -2,7 +2,7 @@
 //! least-squares solver with `x_scale = "jac"`, `tr_solver = "exact"`, and
 //! default tolerances (`ftol = xtol = gtol = 1e-8`).
 
-use crate::linalg::thin_svd;
+use crate::linalg::{dot_columns, thin_svd};
 use crate::shapes::VarProProblem;
 
 const FTOL: f64 = 1e-8;
@@ -637,15 +637,9 @@ pub fn solve_trf_bounds(
         }
 
         let (u_mat, s_vals, v_mat) = thin_svd(&j_augmented, m + n, n)?;
-        // uf = U^T f_augmented (length n; f_augmented[m..] is zero so only sum 0..m).
+        // uf = U^T f_augmented (length n; f_augmented[m..] is zero).
         let mut uf = vec![0.0; n];
-        for i in 0..m {
-            let fi = f_augmented[i];
-            let u_row = &u_mat[i * n..(i + 1) * n];
-            for c in 0..n {
-                uf[c] += u_row[c] * fi;
-            }
-        }
+        dot_columns(&f_augmented, &u_mat, m + n, &mut uf);
 
         let theta = 0.995f64.max(1.0 - g_norm);
         let j_h = &j_augmented[..m * n];

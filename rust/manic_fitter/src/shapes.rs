@@ -2,7 +2,7 @@
 //! and Jacobian matching `chromatographic_peak_deconvolution.py`.
 
 use crate::erfc::{erfc, erfcx};
-use crate::linalg::solve_linear_system;
+use crate::linalg::{add_scaled, dot_columns, solve_linear_system};
 
 const RIDGE: f64 = 1e-12;
 const SQRT_2: f64 = std::f64::consts::SQRT_2;
@@ -41,7 +41,7 @@ pub struct CachedEval {
     pub x: Vec<f64>,
     pub raw: Vec<f64>,    // K x points
     pub shapes: Vec<f64>, // K x points
-    pub design: Vec<f64>, // points x (1+K)
+    pub design: Vec<f64>, // (1+K) x points
     pub gram: Vec<f64>,   // (1+K) x (1+K)
 }
 
@@ -168,29 +168,15 @@ impl<'a> VarProProblem<'a> {
         let dim = 1 + k_cnt;
         let pts = self.points;
 
-        let mut design = vec![0.0; pts * dim];
-        for i in 0..pts {
-            design[i * dim] = 1.0;
-            for k in 0..k_cnt {
-                design[i * dim + 1 + k] = shapes[k * pts + i];
-            }
-        }
+        let mut design = vec![1.0; dim * pts];
+        design[pts..].copy_from_slice(shapes);
 
         let mut gram = vec![0.0; dim * dim];
-        for i in 0..pts {
-            let row = &design[i * dim..(i + 1) * dim];
-            for r in 0..dim {
-                let dr = row[r];
-                for c in r..dim {
-                    gram[r * dim + c] += dr * row[c];
-                }
-            }
+        for (row, d_row) in gram.chunks_exact_mut(dim).zip(design.chunks_exact(pts)) {
+            dot_columns(d_row, &design, pts, row);
         }
         for r in 0..dim {
             gram[r * dim + r] += RIDGE;
-            for c in (r + 1)..dim {
-                gram[c * dim + r] = gram[r * dim + c];
-            }
         }
 
         (design, gram)
@@ -208,14 +194,11 @@ impl<'a> VarProProblem<'a> {
 
         // rhs = D^T Y^T (dim x ch)
         let mut rhs = vec![0.0; dim * ch];
+        let mut dots = vec![0.0; dim];
         for c in 0..ch {
-            let y_c = &self.y[c * pts..(c + 1) * pts];
-            for i in 0..pts {
-                let yi = y_c[i];
-                let d_row = &design[i * dim..(i + 1) * dim];
-                for r in 0..dim {
-                    rhs[r * ch + c] += d_row[r] * yi;
-                }
+            dot_columns(&self.y[c * pts..(c + 1) * pts], &design, pts, &mut dots);
+            for r in 0..dim {
+                rhs[r * ch + c] = dots[r];
             }
         }
 
@@ -229,13 +212,12 @@ impl<'a> VarProProblem<'a> {
             let scale = self.channel_scale[c];
             let y_c = &self.y[c * pts..(c + 1) * pts];
             let r_c = &mut res[c * pts..(c + 1) * pts];
+            r_c.fill(rhs[c]); // intercept * 1.0
+            for r in 1..dim {
+                add_scaled(r_c, rhs[r * ch + c], &design[r * pts..(r + 1) * pts]);
+            }
             for i in 0..pts {
-                let d_row = &design[i * dim..(i + 1) * dim];
-                let mut model = rhs[c]; // intercept * 1.0
-                for k in 0..k_cnt {
-                    model += rhs[(1 + k) * ch + c] * d_row[1 + k];
-                }
-                r_c[i] = (model - y_c[i]) / scale;
+                r_c[i] = (r_c[i] - y_c[i]) / scale;
             }
         }
 
@@ -364,27 +346,18 @@ impl<'a> VarProProblem<'a> {
 
         // Solve G^{-1} D^T (dim x pts).
         let mut gram_work = gram.to_vec();
-        let mut gid = vec![0.0; dim * pts];
-        for r in 0..dim {
-            for i in 0..pts {
-                gid[r * pts + i] = design[i * dim + r];
-            }
-        }
+        let mut gid = design.to_vec();
         if !solve_linear_system(&mut gram_work, &mut gid, dim, pts) {
             return None;
         }
 
         // coef = (G^{-1} D^T) Y^T (dim x ch)
         let mut coef = vec![0.0; dim * ch];
-        for r in 0..dim {
-            let gid_r = &gid[r * pts..(r + 1) * pts];
-            for c in 0..ch {
-                let y_c = &self.y[c * pts..(c + 1) * pts];
-                let mut acc = 0.0;
-                for i in 0..pts {
-                    acc += gid_r[i] * y_c[i];
-                }
-                coef[r * ch + c] = acc;
+        let mut dots = vec![0.0; dim];
+        for c in 0..ch {
+            dot_columns(&self.y[c * pts..(c + 1) * pts], &gid, pts, &mut dots);
+            for r in 0..dim {
+                coef[r * ch + c] = dots[r];
             }
         }
 
@@ -393,13 +366,12 @@ impl<'a> VarProProblem<'a> {
         for c in 0..ch {
             let y_c = &self.y[c * pts..(c + 1) * pts];
             let rc = &mut res_by_ch[c * pts..(c + 1) * pts];
+            rc.fill(coef[c]);
+            for r in 1..dim {
+                add_scaled(rc, coef[r * ch + c], &design[r * pts..(r + 1) * pts]);
+            }
             for i in 0..pts {
-                let d_row = &design[i * dim..(i + 1) * dim];
-                let mut pred = coef[c];
-                for k in 0..k_cnt {
-                    pred += coef[(1 + k) * ch + c] * d_row[1 + k];
-                }
-                rc[i] = y_c[i] - pred;
+                rc[i] = y_c[i] - rc[i];
             }
         }
 
@@ -409,27 +381,22 @@ impl<'a> VarProProblem<'a> {
         let mut gid_g = vec![0.0; dim * col_cnt];
         for r in 0..dim {
             let gid_r = &gid[r * pts..(r + 1) * pts];
-            for col in 0..col_cnt {
-                let g_col = &grads[col * pts..(col + 1) * pts];
-                let mut acc = 0.0;
-                for i in 0..pts {
-                    acc += gid_r[i] * g_col[i];
-                }
-                gid_g[r * col_cnt + col] = acc;
-            }
+            let row = &mut gid_g[r * col_cnt..(r + 1) * col_cnt];
+            dot_columns(gid_r, &grads, pts, row);
         }
 
-        // proj_unit[col * pts + i] = grads[col, i] - sum_r design[i, r] * gid_g[r, col]
+        // proj_unit[col * pts + i] = grads[col, i] - sum_r design[r, i] * gid_g[r, col]
         let mut proj_unit = grads.clone();
+        let mut corr = vec![0.0; pts];
         for col in 0..col_cnt {
             let pu = &mut proj_unit[col * pts..(col + 1) * pts];
+            corr.fill(0.0);
+            for r in 0..dim {
+                let d_row = &design[r * pts..(r + 1) * pts];
+                add_scaled(&mut corr, gid_g[r * col_cnt + col], d_row);
+            }
             for i in 0..pts {
-                let d_row = &design[i * dim..(i + 1) * dim];
-                let mut corr = 0.0;
-                for r in 0..dim {
-                    corr += d_row[r] * gid_g[r * col_cnt + col];
-                }
-                pu[i] -= corr;
+                pu[i] -= corr[i];
             }
         }
 
@@ -440,14 +407,7 @@ impl<'a> VarProProblem<'a> {
             let rc = &res_by_ch[c * pts..(c + 1) * pts];
             // grads_dot_r[col] = sum_i grads[col, i] * rc[i]
             let mut grads_dot_r = vec![0.0; col_cnt];
-            for col in 0..col_cnt {
-                let g_col = &grads[col * pts..(col + 1) * pts];
-                let mut acc = 0.0;
-                for i in 0..pts {
-                    acc += g_col[i] * rc[i];
-                }
-                grads_dot_r[col] = acc;
-            }
+            dot_columns(rc, &grads, pts, &mut grads_dot_r);
 
             let jac_ch_off = c * pts * col_cnt;
             for col in 0..col_cnt {

@@ -5,6 +5,63 @@
 //! `n <= 15` for Jacobian SVDs), so simple allocation-light routines are fast
 //! and exact.
 
+/// Dot product of `v` with each column of the column-major `cols` (length `m`).
+///
+/// Up to four sums run side by side, because one ordered sum waits on every
+/// addition. Each still adds its rows in order, as a plain loop would.
+pub fn dot_columns(v: &[f64], cols: &[f64], m: usize, out: &mut [f64]) {
+    for (cols, out) in cols.chunks(4 * m).zip(out.chunks_mut(4)) {
+        match out.len() {
+            1 => dot_block::<1>(v, cols, m, out),
+            2 => dot_block::<2>(v, cols, m, out),
+            3 => dot_block::<3>(v, cols, m, out),
+            _ => dot_block::<4>(v, cols, m, out),
+        }
+    }
+}
+
+#[inline]
+fn dot_block<const N: usize>(v: &[f64], cols: &[f64], m: usize, out: &mut [f64]) {
+    let v = &v[..m];
+    let cols: [&[f64]; N] = std::array::from_fn(|j| &cols[j * m..(j + 1) * m]);
+    let mut acc = [0.0; N];
+    for i in 0..m {
+        for j in 0..N {
+            acc[j] += v[i] * cols[j][i];
+        }
+    }
+    out.copy_from_slice(&acc);
+}
+
+/// `y += a x`.
+pub fn add_scaled(y: &mut [f64], a: f64, x: &[f64]) {
+    for (yi, xi) in y.iter_mut().zip(x) {
+        *yi += a * xi;
+    }
+}
+
+/// Apply `H = I - tau v v^T` to each column of the column-major `cols`.
+fn reflect_columns(v: &[f64], tau: f64, cols: &mut [f64], m: usize, dots: &mut [f64]) {
+    let dots = &mut dots[..cols.len() / m];
+    dot_columns(v, cols, m, dots);
+    for (col, dot) in cols.chunks_exact_mut(m).zip(dots) {
+        let scale = tau * *dot;
+        add_scaled(col, -scale, v);
+    }
+}
+
+/// Columns `p < q` of a column-major matrix with `n` rows.
+fn column_pair(cols: &mut [f64], p: usize, q: usize, n: usize) -> (&mut [f64], &mut [f64]) {
+    let (left, right) = cols.split_at_mut(q * n);
+    (&mut left[p * n..(p + 1) * n], &mut right[..n])
+}
+
+fn rotate(p: &mut [f64], q: &mut [f64], c: f64, s: f64) {
+    for (x, y) in p.iter_mut().zip(q) {
+        (*x, *y) = (c * *x - s * *y, s * *x + c * *y);
+    }
+}
+
 /// Solve `A X = B` in place using Gaussian elimination with partial pivoting.
 ///
 /// `a` is `dim x dim` row-major, `b` is `dim x nrhs` row-major.
@@ -42,11 +99,8 @@ pub fn solve_linear_system(a: &mut [f64], b: &mut [f64], dim: usize, nrhs: usize
             for j in (k + 1)..dim {
                 a[i * dim + j] -= factor * a[k * dim + j];
             }
-            let row_i = i * nrhs;
-            let row_k = k * nrhs;
-            for j in 0..nrhs {
-                b[row_i + j] -= factor * b[row_k + j];
-            }
+            let (above, below) = b.split_at_mut(i * nrhs);
+            add_scaled(&mut below[..nrhs], -factor, &above[k * nrhs..(k + 1) * nrhs]);
         }
     }
 
@@ -56,13 +110,13 @@ pub fn solve_linear_system(a: &mut [f64], b: &mut [f64], dim: usize, nrhs: usize
         if !diag.is_finite() || diag == 0.0 {
             return false;
         }
-        let row_k = k * nrhs;
-        for j in 0..nrhs {
-            let mut sum = b[row_k + j];
-            for col in (k + 1)..dim {
-                sum -= a[k * dim + col] * b[col * nrhs + j];
-            }
-            b[row_k + j] = sum / diag;
+        let (above, below) = b.split_at_mut((k + 1) * nrhs);
+        let row_k = &mut above[k * nrhs..];
+        for (col, solved) in ((k + 1)..dim).zip(below.chunks_exact(nrhs)) {
+            add_scaled(row_k, -a[k * dim + col], solved);
+        }
+        for v in row_k {
+            *v /= diag;
         }
     }
     true
@@ -72,7 +126,7 @@ pub fn solve_linear_system(a: &mut [f64], b: &mut [f64], dim: usize, nrhs: usize
 ///
 /// Uses Householder QR (`A = Q R`) followed by one-sided Jacobi SVD on the
 /// tiny `n x n` upper-triangular factor `R`. Returns `(U, s, V)` where:
-/// - `U` is `m x n` row-major with orthonormal columns,
+/// - `U` is `m x n` column-major with orthonormal columns,
 /// - `s` is length `n` sorted in descending order (`s[0] >= ... >= s[n-1] >= 0`),
 /// - `V` is `n x n` row-major (NOT transposed, matching `V = VT.T` in SciPy's TRF).
 pub fn thin_svd(a: &[f64], m: usize, n: usize) -> Option<(Vec<f64>, Vec<f64>, Vec<f64>)> {
@@ -89,6 +143,7 @@ pub fn thin_svd(a: &[f64], m: usize, n: usize) -> Option<(Vec<f64>, Vec<f64>, Ve
         }
     }
     let mut taus = vec![0.0; n];
+    let mut dots = vec![0.0; n];
     let mut r_mat = vec![0.0; n * n]; // row-major n x n
 
     for k in 0..n {
@@ -118,6 +173,8 @@ pub fn thin_svd(a: &[f64], m: usize, n: usize) -> Option<(Vec<f64>, Vec<f64>, Ve
             *val /= v0;
             v_tail_sq += (*val) * (*val);
         }
+        // The entries above row k are already in R. Zeroed, they leave H_k full length.
+        col[..k].fill(0.0);
         col[k] = 1.0;
         let tau = 2.0 / (1.0 + v_tail_sq);
         taus[k] = tau;
@@ -125,19 +182,9 @@ pub fn thin_svd(a: &[f64], m: usize, n: usize) -> Option<(Vec<f64>, Vec<f64>, Ve
 
         // Apply H_k = I - tau v v^T to remaining columns j = k+1 .. n.
         let (left, right) = qr.split_at_mut((k + 1) * m);
-        let v_col = &left[k * m..(k + 1) * m];
+        reflect_columns(&left[k * m..], tau, right, m, &mut dots);
         for j in (k + 1)..n {
-            let target = &mut right[(j - k - 1) * m..(j - k) * m];
-            let mut dot = target[k];
-            for i in (k + 1)..m {
-                dot += v_col[i] * target[i];
-            }
-            let scale = tau * dot;
-            target[k] -= scale;
-            for i in (k + 1)..m {
-                target[i] -= scale * v_col[i];
-            }
-            r_mat[k * n + j] = target[k];
+            r_mat[k * n + j] = right[(j - k - 1) * m + k];
         }
     }
 
@@ -151,19 +198,7 @@ pub fn thin_svd(a: &[f64], m: usize, n: usize) -> Option<(Vec<f64>, Vec<f64>, Ve
         if tau == 0.0 {
             continue;
         }
-        let v_col = &qr[k * m..(k + 1) * m];
-        for j in k..n {
-            let qj = &mut q_cols[j * m..(j + 1) * m];
-            let mut dot = qj[k];
-            for i in (k + 1)..m {
-                dot += v_col[i] * qj[i];
-            }
-            let scale = tau * dot;
-            qj[k] -= scale;
-            for i in (k + 1)..m {
-                qj[i] -= scale * v_col[i];
-            }
-        }
+        reflect_columns(&qr[k * m..(k + 1) * m], tau, &mut q_cols[k * m..], m, &mut dots);
     }
 
     // Step 2: One-sided Jacobi SVD on R (n x n).
@@ -191,11 +226,8 @@ pub fn thin_svd(a: &[f64], m: usize, n: usize) -> Option<(Vec<f64>, Vec<f64>, Ve
                 let mut a_pp = 0.0;
                 let mut a_qq = 0.0;
                 let mut a_pq = 0.0;
-                let p_off = p * n;
-                let q_off = q * n;
-                for i in 0..n {
-                    let wp = w_cols[p_off + i];
-                    let wq = w_cols[q_off + i];
+                let (wp_col, wq_col) = column_pair(&mut w_cols, p, q, n);
+                for (&wp, &wq) in wp_col.iter().zip(wq_col.iter()) {
                     a_pp += wp * wp;
                     a_qq += wq * wq;
                     a_pq += wp * wq;
@@ -213,17 +245,9 @@ pub fn thin_svd(a: &[f64], m: usize, n: usize) -> Option<(Vec<f64>, Vec<f64>, Ve
                 let c = 1.0 / (1.0 + t * t).sqrt();
                 let s_rot = c * t;
 
-                for i in 0..n {
-                    let wp = w_cols[p_off + i];
-                    let wq = w_cols[q_off + i];
-                    w_cols[p_off + i] = c * wp - s_rot * wq;
-                    w_cols[q_off + i] = s_rot * wp + c * wq;
-
-                    let vp = v_cols[p_off + i];
-                    let vq = v_cols[q_off + i];
-                    v_cols[p_off + i] = c * vp - s_rot * vq;
-                    v_cols[q_off + i] = s_rot * vp + c * vq;
-                }
+                rotate(wp_col, wq_col, c, s_rot);
+                let (vp_col, vq_col) = column_pair(&mut v_cols, p, q, n);
+                rotate(vp_col, vq_col, c, s_rot);
             }
         }
         if converged {
@@ -277,8 +301,8 @@ pub fn thin_svd(a: &[f64], m: usize, n: usize) -> Option<(Vec<f64>, Vec<f64>, Ve
 
     // Zero singular values leave their U_R column zero; solve_lsq_trust_region
     // multiplies uf[j] by s[j] = 0 so null-space U columns never enter the step.
-    // Multiply U = Q * U_R (m x n, returned row-major).
-    let mut u_row_major = vec![0.0; m * n];
+    // Multiply U = Q * U_R (m x n).
+    let mut u_cols = vec![0.0; m * n];
     for j in 0..n {
         let ur_col = &u_r_cols[j * n..(j + 1) * n];
         for k in 0..n {
@@ -287,13 +311,11 @@ pub fn thin_svd(a: &[f64], m: usize, n: usize) -> Option<(Vec<f64>, Vec<f64>, Ve
                 continue;
             }
             let q_col = &q_cols[k * m..(k + 1) * m];
-            for i in 0..m {
-                u_row_major[i * n + j] += q_col[i] * coef;
-            }
+            add_scaled(&mut u_cols[j * m..(j + 1) * m], coef, q_col);
         }
     }
 
-    Some((u_row_major, s_sorted, v_row_major))
+    Some((u_cols, s_sorted, v_row_major))
 }
 
 #[cfg(test)]
@@ -329,7 +351,7 @@ mod tests {
             for j in 0..n {
                 let mut acc = 0.0;
                 for k in 0..n {
-                    acc += u[i * n + k] * s[k] * v[j * n + k];
+                    acc += u[k * m + i] * s[k] * v[j * n + k];
                 }
                 assert!((acc - a[i * n + j]).abs() < 1e-12);
             }
@@ -347,7 +369,7 @@ mod tests {
             for j in 0..3 {
                 let mut acc = 0.0;
                 for k in 0..3 {
-                    acc += u2[i * 3 + k] * s2[k] * v2[j * 3 + k];
+                    acc += u2[k * 4 + i] * s2[k] * v2[j * 3 + k];
                 }
                 assert!((acc - rank_def[i * 3 + j]).abs() < 1e-12);
             }
@@ -363,7 +385,7 @@ mod tests {
         assert!(s[1].abs() < 1e-12);
         for i in 0..3 {
             for j in 0..2 {
-                let acc: f64 = (0..2).map(|k| u[i * 2 + k] * s[k] * v[j * 2 + k]).sum();
+                let acc: f64 = (0..2).map(|k| u[k * 3 + i] * s[k] * v[j * 2 + k]).sum();
                 assert!((acc - a[i * 2 + j]).abs() < 1e-12);
             }
         }
@@ -379,7 +401,7 @@ mod tests {
         assert!(s2[2].abs() < 1e-12);
         for i in 0..4 {
             for j in 0..3 {
-                let acc: f64 = (0..3).map(|k| u2[i * 3 + k] * s2[k] * v2[j * 3 + k]).sum();
+                let acc: f64 = (0..3).map(|k| u2[k * 4 + i] * s2[k] * v2[j * 3 + k]).sum();
                 assert!((acc - b[i * 3 + j]).abs() < 1e-12);
             }
         }

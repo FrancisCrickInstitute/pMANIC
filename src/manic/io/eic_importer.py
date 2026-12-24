@@ -189,7 +189,9 @@ def _extract_all_eics_for_file(
     # Calculate scan times in minutes once, reuse for all compounds in this file
     # This vectorized approach eliminates redundant array operations
     times = cdf_data.scan_time / 60.0
-    file_nominal = nominal_masses(cdf_data.mass, mass_tol)
+    # The kernel unmasks masked points scan by scan, so it cannot share these.
+    masked = np.ma.isMaskedArray(cdf_data.mass)
+    file_nominal = None if masked else nominal_masses(cdf_data.mass, mass_tol)
 
     # Process each compound using cached CDF data and pre-computed time array
     for i, target in enumerate(compounds):

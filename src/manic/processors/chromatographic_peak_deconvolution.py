@@ -498,12 +498,13 @@ def _deconvolve_matrix(
         else np.sum(window_matrix, axis=0)
     )
     window_bytes = window_matrix.tobytes()
-    window_key = (window_bytes, params, min_smoothness)
-    prepared = _probed_windows.pop(window_key, None)
+    window_key = (window_bytes, window_matrix.shape, params, min_smoothness)
+    windows = _probe.__dict__.setdefault("windows", {})
+    prepared = windows.get(window_key)
     if prepared is None:
         prepared = _prepare_window(window_matrix, summed_window, params, min_smoothness)
         if getattr(_probe, "keys", None) is not None:
-            _probed_windows[window_key] = prepared
+            windows[window_key] = prepared
     if not prepared:
         fitted = None
     else:
@@ -683,13 +684,12 @@ class FitNotCached(BaseException):
 # like the caches below; each is consumed once, on its cache miss.
 _prefetched: dict[tuple, FittedComponentModel | None] = {}
 _prefetched_lock = threading.Lock()
-# Windows a probe prepared, for the render that follows it; cleared with the fits above.
-_probed_windows: dict[tuple, tuple] = {}
 # Thread-local single-entry hand-off used when background callbacks seed the
 # LRU caches so they cannot race with discard_prefetched() or GUI pops.
 _local_prefetched = threading.local()
 # While this thread's ``keys`` is a list, cache misses record their key there
 # and raise FitMissing. While its ``cached_only`` is true they raise FitNotCached.
+# ``windows`` holds the windows a probe prepared, for the render that follows it.
 # Thread-local so a background export never probes a render.
 _probe = threading.local()
 # Thread-local hand-off of candidate seeds and smoothed trace from

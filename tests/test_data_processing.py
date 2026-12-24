@@ -4,6 +4,8 @@ Combines tests for EIC extraction, processing, correction management,
 and data flow through the application.
 """
 
+import dataclasses
+
 import numpy as np
 import pytest
 from types import SimpleNamespace
@@ -345,3 +347,11 @@ def test_a_masked_scan_index_extracts_the_same_eic_as_a_plain_one():
     np.testing.assert_array_equal(eic.intensity, expected.intensity)
     np.testing.assert_array_equal(eic.time, expected.time)
     assert eic.intensity.sum() > 0
+
+
+def test_extract_eic_refuses_a_scan_index_that_goes_back():
+    cdf = make_cdf()
+    cdf = dataclasses.replace(cdf, scan_index=cdf.scan_index[::-1].copy())
+
+    with pytest.raises(ValueError):
+        extract_eic("Cmp", 1.0, 100.0, cdf, rt_window=10)

@@ -327,8 +327,10 @@ class MatplotlibPlotWidget(QWidget):
 
     def clear_plot(self):
         """Clear all data from the plot."""
-        if self.ax.has_data():
+        # Zooming an empty chart fixes its limits, so that needs a clear too.
+        if self.ax.has_data() or not (self.ax.get_autoscalex_on() and self.ax.get_autoscaley_on()):
             self.ax.clear()
+        self._margins_stale = True
         self.data_lines = []
         self.ax.set_facecolor(COLORS["surface"])
         self._reset_peak_labels()

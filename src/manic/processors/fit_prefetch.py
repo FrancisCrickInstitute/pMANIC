@@ -13,7 +13,7 @@ import logging
 import os
 import threading
 from collections.abc import Callable, Iterator
-from concurrent.futures import BrokenExecutor, Future, ProcessPoolExecutor
+from concurrent.futures import BrokenExecutor, CancelledError, Future, ProcessPoolExecutor
 from multiprocessing import get_context, parent_process
 
 from manic.io.compound_reader import read_compounds_with_session
@@ -170,7 +170,6 @@ def stream_displays(eics, compounds, *, use_corrected: bool) -> Iterator[PlotDis
         cancel_background_prefetch()
     running: dict[tuple, tuple[Future, int | None]] = {}
     waiting: list[tuple] = []
-
     pool = None
 
     def submit() -> None:
@@ -204,25 +203,35 @@ def stream_displays(eics, compounds, *, use_corrected: bool) -> Iterator[PlotDis
     if len(waiting) > 1 or (waiting and running):
         submit()
 
-    for (eic, compound), (shown, missing) in zip(pairs, probed):
-        for key in missing:
-            if key not in running:
-                continue
-            future, index = running[key]
-            try:
-                result = future.result()
-            except Exception as error:
-                # The display computes the fit itself, so a lost worker only costs time.
-                logger.warning("Parallel fit failed; fitting in-process", exc_info=True)
-                if isinstance(error, BrokenExecutor) and pool is not None:
-                    reset_pool(pool)
-                running.pop(key)
-                continue
-            ok, fitted = result if index is None else result[index]
-            if ok:
-                with deconv._prefetched_lock:
-                    deconv._prefetched[key] = fitted
-        yield display(eic, compound) if missing or shown is None else shown
+    try:
+        for (eic, compound), (shown, missing) in zip(pairs, probed):
+            for key in missing:
+                if key not in running:
+                    continue
+                # Once, even when samples share a fit: the first display caches it.
+                future, index = running.pop(key)
+                try:
+                    result = future.result()
+                except CancelledError:
+                    continue  # An export cancels the look-ahead; the display fits it.
+                except Exception as error:
+                    # The displays compute the fits themselves, so this only costs time.
+                    logger.warning("Parallel fits failed; fitting in-process", exc_info=True)
+                    broken = pool or _pool  # Every fit may be a look-ahead one.
+                    if isinstance(error, BrokenExecutor) and broken is not None:
+                        reset_pool(broken)
+                    running.clear()
+                    break
+                ok, fitted = result if index is None else result[index]
+                if ok:
+                    with deconv._prefetched_lock:
+                        deconv._prefetched[key] = fitted
+            yield display(eic, compound) if missing or shown is None else shown
+    finally:
+        # A plot that failed partway must not leave its fits queued ahead of the next.
+        for future, index in running.values():
+            if index is not None:
+                future.cancel()
 
 
 def prefetch_display_fits_async(
@@ -281,4 +290,4 @@ def prefetch_display_fits_async(
 def discard_prefetched() -> None:
     with deconv._prefetched_lock:
         deconv._prefetched.clear()
-    deconv._probed_windows.clear()
+    deconv._probe.windows = {}

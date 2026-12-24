@@ -5,6 +5,7 @@ import sqlite3
 
 import pytest
 
+from manic.io import data_exporter
 from manic.io.compounds_import import import_compound_excel
 from manic.io.demo_dataset import generate_demo_dataset
 from manic.io.eic_importer import import_eics
@@ -67,3 +68,18 @@ def test_review_is_saved_for_every_sample_or_none():
     with pytest.raises(sqlite3.Error):
         set_peak_review("A", ["a", "b"], PeakReview.REJECTED)
     assert get_peak_reviews() == {}
+
+
+def test_a_sheet_that_fails_fails_the_export(tmp_path, monkeypatch):
+    demo = generate_demo_dataset(AnalysisMode.LABELLED)
+    import_compound_excel(demo.compound_list)
+    import_eics(demo.directory)
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("cannot write this sheet")
+
+    monkeypatch.setattr(data_exporter.sheet_carbon_enrichment, "write", fail)
+    with pytest.raises(RuntimeError):
+        data_exporter.DataExporter("labelled").export_to_excel(
+            str(tmp_path / "out.xlsx"), include_carbon_enrichment=True
+        )

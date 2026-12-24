@@ -446,22 +446,19 @@ class DataExporter:
 
             # Sheet 5: % Carbons Labelled (Average Enrichment) - optional
             if include_carbon_enrichment:
-                try:
-                    _time_phase(
-                        "sheet_carbon_enrichment",
-                        lambda: sheet_carbon_enrichment.write(
-                            workbook,
-                            self,
-                            sheet_callback,
-                            64,
-                            80,
-                            validation_data=validation_data,
-                            provider=self._provider,
-                            tr_summaries=tr_summaries,
-                        ),
-                    )
-                except Exception as e:
-                    logger.error(f"Error in % Carbons Labelled sheet: {e}")
+                _time_phase(
+                    "sheet_carbon_enrichment",
+                    lambda: sheet_carbon_enrichment.write(
+                        workbook,
+                        self,
+                        sheet_callback,
+                        64,
+                        80,
+                        validation_data=validation_data,
+                        provider=self._provider,
+                        tr_summaries=tr_summaries,
+                    ),
+                )
 
             # Sheet 6: Abundances (20% of work) - Final sheet for easy access
             # Adjust progress range based on whether carbon enrichment was included

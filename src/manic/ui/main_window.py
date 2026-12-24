@@ -1554,100 +1554,8 @@ class MainWindow(QMainWindow):
             self._show_no_samples(compound_name)
             return
 
-        self._lookahead_timer.stop()
-        compound_reads = ExitStack()
         try:
-            if samples:
-                compound_reads.enter_context(
-                    compound_reads_cached(compound_name, samples)
-                )
-                eics = get_eics_for_compound(compound_name, samples)
-                if not self._reusing_fits:
-                    prefetch_display_fits(
-                        compound_name,
-                        samples,
-                        use_corrected=self.graph_view.use_corrected,
-                        eics=eics,
-                    )
-                with measure_time("total_plotting_speed"):
-                    prepared_displays = {}
-                    raw_areas_by_sample: dict[str, list[float]] = {}
-                    compounds_by_sample: dict[str, object] = {}
-                    for eic in eics:
-                        compound = read_compound_with_session(
-                            eic.compound_name, eic.sample_name
-                        )
-                        compounds_by_sample[eic.sample_name] = compound
-                        prepared = plot_display(
-                            eic.time,
-                            eic.intensity,
-                            compound,
-                            use_corrected=self.graph_view.use_corrected,
-                        )
-                        prepared_displays[(eic.sample_name, eic.compound_name)] = (
-                            prepared
-                        )
-                        raw_areas_by_sample[eic.sample_name] = (
-                            integrate_prepared_raw_areas(
-                                eic.time,
-                                eic.intensity,
-                                compound,
-                                prepared,
-                                use_legacy=self.use_legacy_integration,
-                            )
-                        )
-
-                    if self.toolbar.get_internal_standard():
-                        if self._validation_provider is None:
-                            self._validation_provider = DataProvider(
-                                use_legacy_integration=self.use_legacy_integration,
-                            )
-                        self._validation_provider.seed_compound_raw_areas(
-                            compound_name,
-                            raw_areas_by_sample,
-                            compounds_by_sample,
-                        )
-                    validation_data = self._peak_verdicts(compound_name, samples)
-
-                    eics_by_sample = {eic.sample_name: eic for eic in eics}
-                    provider, identity = self._identity_snapshot(
-                        compound_name,
-                        samples,
-                        eics_by_sample=eics_by_sample,
-                        areas_by_sample=raw_areas_by_sample,
-                        compounds_by_sample=compounds_by_sample,
-                    )
-                    self.graph_view.set_internal_standard(
-                        self.toolbar.get_internal_standard()
-                    )
-                    self.graph_view.plot_compound(
-                        compound_name,
-                        samples,
-                        validation_data,
-                        identity=identity,
-                        eics=eics,
-                        prepared_displays=prepared_displays,
-                    )
-
-                # A re-plot of the same compound keeps its selection (graph view).
-                self.toolbar.integration.populate_fields_from_plots(
-                    compound_name,
-                    self.graph_view.get_selected_samples(),
-                    samples,
-                )
-
-                self.toolbar.integration.populate_tr_window_field(compound_name)
-                self._refresh_shell()
-
-                self._refresh_mode_charts(
-                    compound_name,
-                    samples,
-                    identity=identity,
-                    provider=provider,
-                    eics=eics,
-                    raw_areas_by_sample=raw_areas_by_sample,
-                )
-                self._schedule_lookahead_prefetch(compound_name, samples)
+            self._replot(compound_name, samples)
         except LookupError as err:
             msg_box = self._create_message_box("warning", "Missing data", str(err))
             msg_box.exec()
@@ -1657,6 +1565,103 @@ class MainWindow(QMainWindow):
                 "warning", "Error", f"Error plotting: {str(e)}"
             )
             msg_box.exec()
+
+    def _replot(self, compound_name, samples):
+        """Plot a compound's samples; the caller reports a failure."""
+        self._lookahead_timer.stop()
+        compound_reads = ExitStack()
+        try:
+            compound_reads.enter_context(
+                compound_reads_cached(compound_name, samples)
+            )
+            eics = get_eics_for_compound(compound_name, samples)
+            ready = {}
+            if not self._reusing_fits:
+                ready = prefetch_display_fits(
+                    compound_name,
+                    samples,
+                    use_corrected=self.graph_view.use_corrected,
+                    eics=eics,
+                )
+            with measure_time("total_plotting_speed"):
+                prepared_displays = {}
+                raw_areas_by_sample: dict[str, list[float]] = {}
+                compounds_by_sample: dict[str, object] = {}
+                for eic in eics:
+                    compound = read_compound_with_session(
+                        eic.compound_name, eic.sample_name
+                    )
+                    compounds_by_sample[eic.sample_name] = compound
+                    prepared = ready.get(eic.sample_name) or plot_display(
+                        eic.time,
+                        eic.intensity,
+                        compound,
+                        use_corrected=self.graph_view.use_corrected,
+                    )
+                    prepared_displays[(eic.sample_name, eic.compound_name)] = (
+                        prepared
+                    )
+                    raw_areas_by_sample[eic.sample_name] = (
+                        integrate_prepared_raw_areas(
+                            eic.time,
+                            eic.intensity,
+                            compound,
+                            prepared,
+                            use_legacy=self.use_legacy_integration,
+                        )
+                    )
+
+                if self.toolbar.get_internal_standard():
+                    if self._validation_provider is None:
+                        self._validation_provider = DataProvider(
+                            use_legacy_integration=self.use_legacy_integration,
+                        )
+                    self._validation_provider.seed_compound_raw_areas(
+                        compound_name,
+                        raw_areas_by_sample,
+                        compounds_by_sample,
+                    )
+                validation_data = self._peak_verdicts(compound_name, samples)
+
+                eics_by_sample = {eic.sample_name: eic for eic in eics}
+                provider, identity = self._identity_snapshot(
+                    compound_name,
+                    samples,
+                    eics_by_sample=eics_by_sample,
+                    areas_by_sample=raw_areas_by_sample,
+                    compounds_by_sample=compounds_by_sample,
+                )
+                self.graph_view.set_internal_standard(
+                    self.toolbar.get_internal_standard()
+                )
+                self.graph_view.plot_compound(
+                    compound_name,
+                    samples,
+                    validation_data,
+                    identity=identity,
+                    eics=eics,
+                    prepared_displays=prepared_displays,
+                )
+
+            # A re-plot of the same compound keeps its selection (graph view).
+            self.toolbar.integration.populate_fields_from_plots(
+                compound_name,
+                self.graph_view.get_selected_samples(),
+                samples,
+            )
+
+            self.toolbar.integration.populate_tr_window_field(compound_name)
+            self._refresh_shell()
+
+            self._refresh_mode_charts(
+                compound_name,
+                samples,
+                identity=identity,
+                provider=provider,
+                eics=eics,
+                raw_areas_by_sample=raw_areas_by_sample,
+            )
+            self._schedule_lookahead_prefetch(compound_name, samples)
         finally:
             discard_prefetched()
             compound_reads.close()
@@ -2219,6 +2224,9 @@ class MainWindow(QMainWindow):
         from manic.constants import DEFAULT_RT_WINDOW
 
         logger.info(f"Starting EIC regeneration with mass tolerance {new_mass_tol} Da")
+        # Fits made ahead for the next compound use the traces this replaces.
+        self._lookahead_timer.stop()
+        cancel_background_prefetch()
 
         try:
             self.load_cdf_action.setEnabled(False)
@@ -2387,21 +2395,7 @@ class MainWindow(QMainWindow):
                 if self._validation_provider is not None:
                     self._validation_provider.invalidate_cache()
 
-                self.toolbar.integration.populate_tr_window_field(current_compound)
-
-                validation_data = self._peak_verdicts(current_compound, current_samples)
-                _provider, identity = self._identity_snapshot(
-                    current_compound, current_samples
-                )
-                self.graph_view.refresh_plots_with_session_data(
-                    validation_data, identity=identity
-                )
-                self._refresh_mode_charts(
-                    current_compound,
-                    current_samples,
-                    identity=identity,
-                    provider=_provider,
-                )
+                self._replot(current_compound, current_samples)
             else:
                 self.graph_view.refresh_plots_with_session_data()
 

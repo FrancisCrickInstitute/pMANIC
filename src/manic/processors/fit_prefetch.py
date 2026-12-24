@@ -18,7 +18,7 @@ from multiprocessing import get_context, parent_process
 
 from manic.io.compound_reader import read_compound_with_session, read_compounds_with_session
 from manic.processors import chromatographic_peak_deconvolution as deconv
-from manic.processors.display_deconvolution import plot_display
+from manic.processors.display_deconvolution import PlotDisplay, plot_display
 from manic.processors.eic_processing import get_eics_for_compound
 
 logger = logging.getLogger(__name__)
@@ -207,12 +207,14 @@ def prefetch_display_fits(
     *,
     use_corrected: bool,
     eics=None,
-) -> None:
+) -> dict[str, PlotDisplay]:
     """Prefetch the fits behind a compound's tile grid.
 
     Peak verdicts, identity checks, and side charts fit the same windows, so
-    they read these fits from the cache too.
+    they read these fits from the cache too. Returns, by sample, each display
+    that lacked no fit: it is complete, so the render need not repeat it.
     """
+    ready: dict[str, PlotDisplay] = {}
     try:
         if eics is None:
             eics = get_eics_for_compound(compound_name, samples)
@@ -221,13 +223,17 @@ def prefetch_display_fits(
         ]
     except Exception:
         # Only a speed-up: the real render meets the same error and reports it.
-        return
-    prefetch_fits(
-        lambda: [
-            plot_display(eic.time, eic.intensity, compound, use_corrected=use_corrected)
-            for eic, compound in zip(eics, compounds)
-        ]
-    )
+        return ready
+
+    def render() -> None:
+        for eic, compound in zip(eics, compounds):
+            missing = len(deconv._probe.keys)
+            display = plot_display(eic.time, eic.intensity, compound, use_corrected=use_corrected)
+            if len(deconv._probe.keys) == missing:
+                ready[eic.sample_name] = display
+
+    prefetch_fits(render)
+    return ready
 
 
 def prefetch_display_fits_async(

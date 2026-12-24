@@ -985,14 +985,11 @@ class TestRegenerationCompletion:
                 sample_names=("s1",),
                 regenerated_sample_names=("s1",),
             ),
-            populate_tr_window_field=lambda *_args: calls.append("window"),
             discard_pending_display_window=lambda: None,
         )
         graph_view = SimpleNamespace(
             get_current_compound=lambda: "Glucose",
-            get_selected_samples=lambda: ["s1"],
             get_current_samples=lambda: ["s1"],
-            refresh_plots_with_session_data=lambda *_args, **_kwargs: calls.append("plots"),
         )
         messages = []
         window = SimpleNamespace(
@@ -1000,10 +997,7 @@ class TestRegenerationCompletion:
             graph_view=graph_view,
             _active_regen_display_window=None,
             _validation_provider=None,
-            min_peak_height_ratio=0,
-            _peak_verdicts=lambda *_args: {},
-            _identity_snapshot=lambda *_args: (None, None),
-            _refresh_mode_charts=lambda *_args, **_kwargs: calls.append("charts"),
+            _replot=lambda *args: calls.append(args),
             _create_message_box=lambda *args: messages.append(args)
             or SimpleNamespace(exec=lambda: None),
             statusBar=lambda: status_bar,
@@ -1011,7 +1005,7 @@ class TestRegenerationCompletion:
 
         MainWindow._regeneration_completed(window, 1)
 
-        assert calls == ["window", "plots", "charts"]
+        assert calls == [("Glucose", ["s1"])]
         # Routine success is a toast with the count, not a dialog.
         assert messages == []
         assert status_bar.findChild(QLabel, "toastLabel").full_text() == "Regenerated 1 EIC"
@@ -1031,13 +1025,10 @@ class TestRegenerationCompletion:
             graph_view=SimpleNamespace(
                 get_current_compound=lambda: "Glucose",
                 get_current_samples=lambda: ["s1"],
-                refresh_plots_with_session_data=_refresh_fails,
             ),
             _active_regen_display_window=None,
             _validation_provider=None,
-            min_peak_height_ratio=0,
-            _peak_verdicts=lambda *_args: {},
-            _identity_snapshot=lambda *_args: (None, None),
+            _replot=_refresh_fails,
             _create_message_box=lambda *args: messages.append(args)
             or SimpleNamespace(exec=lambda: None),
         )

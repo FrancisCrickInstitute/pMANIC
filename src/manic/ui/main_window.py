@@ -296,28 +296,29 @@ class MainWindow(QMainWindow):
         Set up the application UI.
         """
 
-        main_layout = QHBoxLayout()
+        # Outermost first: each new parent restyles everything already inside a widget.
+        central_widget = QWidget()
+        central_widget.setObjectName("centralWidget")
+        self.setCentralWidget(central_widget)
+        main_layout = QHBoxLayout(central_widget)
         main_layout.setContentsMargins(0, 0, 0, 0)
 
         splitter = QSplitter(Qt.Horizontal)
         splitter.setHandleWidth(4)
+        main_layout.addWidget(splitter)
 
-        self.toolbar = Toolbar(self.analysis_mode)
-        self.toolbar.setObjectName("toolbar")
-        splitter.addWidget(self.toolbar)
+        self.toolbar = Toolbar(self.analysis_mode, splitter)
 
         # The grid replaces the start panel once raw data is loaded.
-        self.graph_view = GraphView()
         self.start_panel = StartPanel(self.analysis_mode is AnalysisMode.LABELLED)
-        self.workspace = QStackedWidget()
+        self.workspace = QStackedWidget(splitter)
         self.workspace.setObjectName("workspace")
-        self.no_samples_panel = self._build_no_samples_panel()
         self.workspace.addWidget(self.start_panel)
+        self.graph_view = GraphView(self.workspace)
         self.workspace.addWidget(self.graph_view)
+        self.no_samples_panel = self._build_no_samples_panel()
         self.workspace.addWidget(self.no_samples_panel)
-        splitter.addWidget(self.workspace)
-        self.summary = SummaryPanel(self.analysis_mode)
-        splitter.addWidget(self.summary)
+        self.summary = SummaryPanel(self.analysis_mode, splitter)
         self.summary.hide()
         # Decided when the grid first shows, from the window's width then.
         self._summary_settled = False
@@ -331,12 +332,6 @@ class MainWindow(QMainWindow):
         splitter.setSizes([SIDEBAR_WIDTH, 10_000, 0])
         splitter.splitterMoved.connect(self._remember_panel_widths)
         self.splitter = splitter
-        main_layout.addWidget(splitter)
-
-        central_widget = QWidget()
-        central_widget.setObjectName("centralWidget")
-        central_widget.setLayout(main_layout)
-        self.setCentralWidget(central_widget)
         self._setup_status_bar()
 
         menu_bar = QMenuBar()

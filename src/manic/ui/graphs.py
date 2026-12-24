@@ -2461,12 +2461,12 @@ class GraphView(QWidget):
                 item = self._layout.takeAt(0)
                 widget = item.widget()
                 if widget is not None:
-                    widget.setParent(None)
+                    # Taking its parent away would restyle the tile only to delete it.
+                    widget.hide()
                     widget.deleteLater()
 
             for container in self._container_pool:
-                if container and container.parent():
-                    container.setParent(None)
+                container.hide()
                 container.deleteLater()
 
             self._container_pool.clear()

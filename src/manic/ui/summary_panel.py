@@ -26,8 +26,12 @@ class SummaryPanel(QWidget):
     # A sample's row clicked in any chart or its popup.
     sample_activated = Signal(str)
 
-    def __init__(self, analysis_mode: AnalysisMode | str = AnalysisMode.LABELLED):
-        super().__init__()
+    def __init__(
+        self,
+        analysis_mode: AnalysisMode | str = AnalysisMode.LABELLED,
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
         self.setObjectName("summaryPanel")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setMinimumWidth(SUMMARY_MIN_WIDTH)

@@ -8,6 +8,7 @@ by maintaining the primacy of raw data while preserving analytical workflows.
 
 import json
 import logging
+import math
 import sqlite3
 from dataclasses import dataclass
 from enum import StrEnum
@@ -428,6 +429,8 @@ def import_session_overrides(
             "deleted_samples" in method_data
         )
 
+        _check_numbers(compounds, session_overrides)
+
         applied_count = 0
         skipped_count = 0
 
@@ -487,6 +490,31 @@ def import_session_overrides(
     except Exception as e:
         logger.error(f"Failed to import session overrides: {e}")
         return False, False
+
+
+def _check_numbers(compounds: list, session_overrides: list) -> None:
+    """Refuse a file holding a number the app itself could not have saved."""
+
+    def check(item: dict, positive: tuple = (), not_negative: tuple = ()) -> None:
+        for key in positive + not_negative:
+            value = item.get(key)
+            if value is None and key not in positive:
+                continue
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(value)
+                or value < 0
+                or (value == 0 and key in positive)
+            ):
+                raise ValueError(f"{key} is {value!r} in {item}")
+
+    for override in session_overrides:
+        check(override, ("retention_time",), ("loffset", "roffset"))
+    for compound in compounds:
+        check(compound, (), ("rt_tolerance", "amount_in_std_mix", "int_std_amount"))
+        for ion in compound.get("ions") or []:
+            check(ion, ("mz",), ("expected_ratio", "ratio_tolerance"))
 
 
 def _sync_deletions(

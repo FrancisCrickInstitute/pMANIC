@@ -1,5 +1,7 @@
 """Input that cannot be right is refused with a reason, and none of it is stored."""
 
+import json
+
 import numpy as np
 import pytest
 from netCDF4 import Dataset
@@ -9,6 +11,7 @@ from manic.io.compounds_import import import_compound_excel, taken_compound_name
 from manic.io.demo_dataset import generate_demo_dataset
 from manic.io.eic_importer import import_eics
 from manic.models.analysis import AnalysisMode
+from manic.models.session_export import import_session_overrides
 
 
 def _damage(path, name, value):
@@ -81,3 +84,11 @@ def test_unlabelled_row_without_a_name_is_skipped(tmp_path):
     path.write_text(HEADERS["unlabelled"] + "A,1,0.1,0.1,100,101\n,2,0.1,0.1,200,201\n")
     assert import_compound_excel(path, "unlabelled") == 1
     assert taken_compound_names() == {"A"}
+
+
+@pytest.mark.parametrize("change", [{"retention_time": -1.0}, {"loffset": "abc"}, {"roffset": float("nan")}])
+def test_session_with_an_impossible_window_is_refused(tmp_path, change):
+    window = {"compound_name": "A", "sample_name": "s", "retention_time": 1.0, "loffset": 0.1, "roffset": 0.1}
+    path = tmp_path / "session.json"
+    path.write_text(json.dumps({"compounds": [], "session_overrides": [{**window, **change}]}))
+    assert import_session_overrides(str(path)) == (False, False)

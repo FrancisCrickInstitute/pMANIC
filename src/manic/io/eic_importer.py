@@ -14,8 +14,8 @@ from manic.io.compound_reader import Compound, read_compound
 from manic.models.database import get_connection
 from manic.models.session_activity import PendingRegeneration, SessionActivityService
 from manic.processors.eic_calculator import EIC, EmptyRtWindowError, extract_eic
-from manic.io.tic_reader import store_tic_data
-from manic.io.ms_reader import store_ms_data_batch
+from manic.io.tic_reader import _store_tic_data_with_conn
+from manic.io.ms_reader import _store_ms_data_batch_with_conn
 
 logger = logging.getLogger(__name__)
 
@@ -465,10 +465,10 @@ def import_eics(
                 # Extract and store Total Ion Chromatogram data
                 tic_times, tic_intensities = _extract_tic_from_cdf(cdf_data)
                 if len(tic_times) > 0:
-                    if store_tic_data(
-                        cdf_data.sample_name, tic_times, tic_intensities, conn
-                    ):
-                        tic_count += 1
+                    _store_tic_data_with_conn(
+                        conn, cdf_data.sample_name, tic_times, tic_intensities
+                    )
+                    tic_count += 1
 
                 # Extract and store mass spectrum data at compound retention times
                 compound_retention_times = [
@@ -478,11 +478,13 @@ def import_eics(
                     cdf_data, compound_retention_times
                 )
                 if ms_data_points:
-                    if store_ms_data_batch(cdf_data.sample_name, ms_data_points, conn):
-                        ms_count += 1
-                        total_ms_peaks += sum(
-                            len(mz_vals) for _, mz_vals, _ in ms_data_points
-                        )
+                    _store_ms_data_batch_with_conn(
+                        conn, cdf_data.sample_name, ms_data_points
+                    )
+                    ms_count += 1
+                    total_ms_peaks += sum(
+                        len(mz_vals) for _, mz_vals, _ in ms_data_points
+                    )
 
                 # Batch database insert for all EICs from this file
                 # Uses executemany() for efficient database operations

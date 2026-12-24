@@ -27,6 +27,18 @@ def test_unreadable_file_refuses_the_whole_folder(empty_db):
         assert conn.execute("SELECT COUNT(*) FROM samples").fetchone()[0] == 0
 
 
+@pytest.mark.parametrize("name", ["tic_data", "ms_data"])
+def test_failed_database_write_stops_the_import(name):
+    demo = generate_demo_dataset(AnalysisMode.LABELLED)
+    import_compound_excel(demo.compound_list)
+    with get_connection() as conn:
+        conn.execute(f"CREATE TRIGGER full BEFORE INSERT ON {name} BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+    with pytest.raises(sqlite3.Error):
+        import_eics(demo.directory)
+    with get_connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM samples").fetchone()[0] == 0
+
+
 def test_failed_write_keeps_the_old_file(tmp_path):
     path = tmp_path / "results.xlsx"
     path.write_text("old")

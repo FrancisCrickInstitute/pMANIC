@@ -398,14 +398,16 @@ class DataProvider:
                         if cancel_exc is not None:
                             break
                         try:
-                            _record_result(_run_integration(self, use_legacy, task))
-                            reused_from_cache += 1
+                            result = _run_integration(self, use_legacy, task)
                         except _deconv.FitNotCached:
                             pending_tasks.append(task)
                             if chromatographic_peak_deconvolution_enabled(
                                 task[0]['deconvolution_level']
                             ):
                                 pending_deconv_count += 1
+                        else:
+                            _record_result(result)
+                            reused_from_cache += 1
                 finally:
                     _deconv._probe.cached_only = False
 

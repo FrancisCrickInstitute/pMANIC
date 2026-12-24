@@ -9,13 +9,14 @@ and "Amount in StdMix".
 """
 
 import logging
+import math
 import re
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from pydantic import BaseModel, ValidationError, model_validator, validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator, validator
 
 from manic.models.analysis import (
     AnalysisMode,
@@ -51,17 +52,19 @@ SUPPORTED_LABEL_TYPES = ("C", "N", "H")
 
 # 1.  Pydantic model – row-level validation & coercion
 class CompoundRow(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     compound_name: str
-    retention_time: float
-    mass0: float
-    loffset: float = 0.0
-    roffset: float = 0.0
-    label_atoms: int = 0
+    retention_time: float = Field(gt=0)
+    mass0: float = Field(gt=0)
+    loffset: float = Field(0.0, ge=0)
+    roffset: float = Field(0.0, ge=0)
+    label_atoms: int = Field(0, ge=0)
     formula: Optional[str] = None  # Molecular formula for natural abundance correction
     label_type: str = 'C'  # Element being labeled
-    tbdms: int = 0  # TBDMS derivatization count
-    meox: int = 0   # MeOX derivatization count
-    me: int = 0     # Methylation count
+    tbdms: int = Field(0, ge=0)  # TBDMS derivatization count
+    meox: int = Field(0, ge=0)   # MeOX derivatization count
+    me: int = Field(0, ge=0)     # Methylation count
     amount_in_std_mix: Optional[float] = None  # Known concentration in standard mixture (for MRRF calculation)
     int_std_amount: Optional[float] = None     # Amount of internal standard added to each sample
     mm_files: Optional[str] = None             # Comma-separated list of MM file patterns
@@ -160,7 +163,12 @@ class CompoundRow(BaseModel):
 
 def validation_reasons(exc: ValidationError) -> str:
     """The reasons a row was refused, as one line for a message to the user."""
-    return "; ".join(e["msg"].removeprefix("Value error, ") for e in exc.errors())
+    return "; ".join(
+        e["msg"].removeprefix("Value error, ")
+        if e["type"] == "value_error"
+        else f"{'.'.join(map(str, e['loc']))}: {e['msg']}"
+        for e in exc.errors()
+    )
 
 
 def _require_readable_formula(formula: str) -> None:
@@ -267,6 +275,11 @@ def import_compound_excel(
     # Debug: log available columns
     logger.info(f"Available columns in {path.name} (normalized): {list(df.columns)}")
 
+    # Rows without a name are notes or spacing, not compounds. Filtering keeps
+    # the index, so error messages still give the spreadsheet row.
+    if "name" in df.columns:
+        df = df[df["name"].notna() & df["name"].astype(str).str.strip().ne("")]
+
     mode = AnalysisMode.coerce(analysis_mode)
     if mode is AnalysisMode.UNLABELLED:
         return _import_unlabelled_dataframe(df, path)
@@ -298,10 +311,6 @@ def import_compound_excel(
             "Please provide a compound list with all required columns."
         )
 
-    # Rows without a name are notes or spacing, not compounds. Filtering keeps
-    # the index, so error messages still give the spreadsheet row.
-    df = df[df["name"].notna() & df["name"].astype(str).str.strip().ne("")]
-
     # ---- hard-fail validation: retention times must be present -----
     # When retention times are missing, CDF import can fail later with unclear errors.
     # Fail early (on compound list load) with a simple actionable message.
@@ -330,9 +339,9 @@ def import_compound_excel(
             # Get optional fields with defaults using pandas Series safe access
             formula = row["formula"] if pd.notna(row["formula"]) else None
             label_type = row["labeltype"] if pd.notna(row["labeltype"]) else "C"
-            tbdms = int(row["tbdms"]) if pd.notna(row["tbdms"]) else 0
-            meox = int(row["meox"]) if pd.notna(row["meox"]) else 0
-            me = int(row["me"]) if pd.notna(row["me"]) else 0
+            tbdms = row["tbdms"] if pd.notna(row["tbdms"]) else 0
+            meox = row["meox"] if pd.notna(row["meox"]) else 0
+            me = row["me"] if pd.notna(row["me"]) else 0
 
             # Get new MRRF and MM file fields (normalized keys cover variants with spaces/underscores)
             amount_in_std_mix = (
@@ -388,9 +397,7 @@ def import_compound_excel(
             f"{path.name}: invalid compound data:\n" + "\n".join(validation_errors)
         )
 
-    if not params:
-        logger.warning("%s contained no valid rows; nothing imported", path.name)
-        return 0
+    _require_unique_names([p[0] for p in params], path)
 
     # sql insert statement
     SQL = """
@@ -433,12 +440,23 @@ def import_compound_excel(
     return len(params)
 
 
+def _require_unique_names(names: list[str], path: Path) -> None:
+    if not names:
+        raise ValueError(f"{path.name} contains no compounds.")
+    repeated = sorted({name for name in names if names.count(name) > 1})
+    if repeated:
+        raise ValueError(f"{path.name}: listed more than once: {', '.join(repeated)}")
+
+
 def _optional_float(row: "pd.Series", key: str) -> Optional[float]:
     if key not in row or pd.isna(row[key]):
         return None
     if isinstance(row[key], str) and not row[key].strip():
         return None
-    return float(row[key])
+    value = float(row[key])
+    if not math.isfinite(value):
+        raise ValueError(f"{key} is not a finite number")
+    return value
 
 
 def _import_unlabelled_dataframe(df: "pd.DataFrame", path: Path) -> int:
@@ -462,15 +480,19 @@ def _import_unlabelled_dataframe(df: "pd.DataFrame", path: Path) -> int:
     for idx, row in df.iterrows():
         spreadsheet_row = idx + 2
         try:
-            name = str(row["name"]).strip()
-            if not name:
-                raise ValueError("name is blank")
-            retention_time = float(row["tr"])
-            if not pd.notna(retention_time):
-                raise ValueError("retention time is missing")
+            compound = CompoundRow(
+                compound_name=str(row["name"]),
+                retention_time=row["tr"],
+                mass0=row["quantion"],
+                loffset=row["loffset"],
+                roffset=row["roffset"],
+                amount_in_std_mix=_optional_float(row, "amountinstdmix"),
+                int_std_amount=_optional_float(row, "intstdamount"),
+            )
+            name = compound.compound_name
 
             quantifier = IonChannel(
-                mz=float(row["quantion"]),
+                mz=compound.mass0,
                 role=IonRole.QUANTIFIER,
                 ordinal=0,
             )
@@ -494,24 +516,14 @@ def _import_unlabelled_dataframe(df: "pd.DataFrame", path: Path) -> int:
                 )
 
             channels = validate_unlabelled_channels(channel_values)
-            amount_in_std_mix = _optional_float(row, "amountinstdmix")
-            int_std_amount = _optional_float(row, "intstdamount")
-            negatives = {
-                "amount_in_std_mix": amount_in_std_mix,
-                "int_std_amount": int_std_amount,
-                **{
-                    f"qualifier {c.ordinal} expected ratio": c.expected_ratio
-                    for c in channels
-                },
-            }
-            for field, value in negatives.items():
-                if value is not None and value < 0:
-                    raise ValueError(f"{field} cannot be negative")
-            loffset = float(row["loffset"])
-            roffset = float(row["roffset"])
+            for channel in channels:
+                if channel.expected_ratio is not None and channel.expected_ratio < 0:
+                    raise ValueError(
+                        f"qualifier {channel.ordinal} expected ratio cannot be negative"
+                    )
             rt_tolerance = _optional_float(row, "trwindow")
             if rt_tolerance is None:
-                rt_tolerance = max(loffset, roffset)
+                rt_tolerance = max(compound.loffset, compound.roffset)
             if rt_tolerance < 0:
                 raise ValueError("tR window cannot be negative")
             mm_files = (
@@ -523,18 +535,18 @@ def _import_unlabelled_dataframe(df: "pd.DataFrame", path: Path) -> int:
             compounds.append(
                 (
                     name,
-                    retention_time,
-                    float(quantifier.mz),
-                    loffset,
-                    roffset,
+                    compound.retention_time,
+                    compound.mass0,
+                    compound.loffset,
+                    compound.roffset,
                     0,
                     None,
                     "C",
                     0,
                     0,
                     0,
-                    amount_in_std_mix,
-                    int_std_amount,
+                    compound.amount_in_std_mix,
+                    compound.int_std_amount,
                     mm_files,
                     0,
                     DEFAULT_DECONVOLUTION_LEVEL,
@@ -543,15 +555,15 @@ def _import_unlabelled_dataframe(df: "pd.DataFrame", path: Path) -> int:
             ions_by_compound.append((name, channels))
             rt_tolerances.append((rt_tolerance, name))
         except (TypeError, ValueError) as exc:
-            validation_errors.append(f"row {spreadsheet_row}: {exc}")
+            reason = validation_reasons(exc) if isinstance(exc, ValidationError) else exc
+            validation_errors.append(f"row {spreadsheet_row}: {reason}")
 
     if validation_errors:
         raise ValueError(
             f"{path.name}: invalid unlabelled compound data:\n"
             + "\n".join(validation_errors)
         )
-    if not compounds:
-        return 0
+    _require_unique_names([c[0] for c in compounds], path)
 
     compound_sql = """
         INSERT OR IGNORE INTO compounds

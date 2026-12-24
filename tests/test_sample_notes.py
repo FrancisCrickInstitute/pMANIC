@@ -99,7 +99,7 @@ def test_a_note_leaves_the_sheet_with_a_deleted_item_and_returns_on_recovery(emp
     _labelled_session()
     set_sample_note("Zeta", "S1", "on a sample")
     set_sample_note("Alpha", "S2", "on a compound")
-    database.soft_delete_sample("S1")
+    database.soft_delete_samples(["S1"])
     database.soft_delete_compound("Alpha")
     assert _notes_rows(_export(tmp_path, name="deleted.xlsx")) == [("Compound", "Sample", "Note")]
 

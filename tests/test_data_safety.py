@@ -83,3 +83,18 @@ def test_a_sheet_that_fails_fails_the_export(tmp_path, monkeypatch):
         data_exporter.DataExporter("labelled").export_to_excel(
             str(tmp_path / "out.xlsx"), include_carbon_enrichment=True
         )
+
+
+def test_export_blocked_at_the_last_step_leaves_no_changelog(tmp_path, monkeypatch):
+    """As on Windows when the old workbook is open in Excel."""
+    demo = generate_demo_dataset(AnalysisMode.LABELLED)
+    import_compound_excel(demo.compound_list)
+    import_eics(demo.directory)
+
+    def locked(*args):
+        raise PermissionError("in use")
+
+    monkeypatch.setattr("os.replace", locked)
+    with pytest.raises(PermissionError):
+        data_exporter.DataExporter("labelled").export_to_excel(str(tmp_path / "out.xlsx"))
+    assert [p.name for p in tmp_path.iterdir() if "changelog" in p.name or "out" in p.name] == []

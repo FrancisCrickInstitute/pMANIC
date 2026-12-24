@@ -259,6 +259,10 @@ class DataExporter:
                     use_legacy_integration,
                     include_carbon_enrichment,
                 )
+            if progress_callback:
+                progress_callback(100)
+            self._generate_changelog(filepath)
+            logger.info("Excel export completed successfully: %s", filepath)
             return True
         except ExportCancelled:
             logger.info("Excel export cancelled: %s", filepath)
@@ -275,7 +279,7 @@ class DataExporter:
         use_legacy_integration: Optional[bool],
         include_carbon_enrichment: bool,
     ) -> None:
-        """Write the workbook to ``partial`` and the changelog beside ``filepath``."""
+        """Write the workbook for ``filepath`` to ``partial``."""
         workbook = None
         try:
             start_time = time.time()
@@ -371,13 +375,6 @@ class DataExporter:
                 )
                 _time_phase("sheet_notes", lambda: sheet_notes.write(workbook, self))
                 _time_phase("workbook_close", workbook.close)
-                if progress_callback:
-                    progress_callback(100)
-                _time_phase("changelog", lambda: self._generate_changelog(filepath))
-                logger.info(
-                    "Unlabelled targeted Excel export completed successfully: %s",
-                    filepath,
-                )
                 return
 
             # Create all worksheets
@@ -481,19 +478,11 @@ class DataExporter:
 
             _time_phase("workbook_close", workbook.close)
 
-            if progress_callback:
-                progress_callback(100)
-
             total_time = time.time() - start_time
-            logger.info(
-                f"Excel export completed successfully: {filepath} ({total_time:.2f}s total)"
-            )
             logger.info(
                 f"Performance breakdown: Data loading: {data_load_time:.2f}s, Excel writing: {total_time - data_load_time:.2f}s"
             )
 
-            # Generate changelog
-            _time_phase("changelog", lambda: self._generate_changelog(filepath))
             logger.info("Export phase timings summary: %s", phase_timings)
 
         except BaseException:

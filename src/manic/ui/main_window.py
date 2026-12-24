@@ -1506,10 +1506,6 @@ class MainWindow(QMainWindow):
         return verdicts
 
     def on_peak_review_changed(self, compound_name: str, sample_names: list, review):
-        # A refused A or B no longer applies once a review goes through.
-        for toast in self.statusBar().findChildren(ToastNotification):
-            if toast.property("refusal"):
-                toast.close()
         try:
             set_peak_review(compound_name, sample_names, review)
         except sqlite3.Error as exc:
@@ -1517,6 +1513,10 @@ class MainWindow(QMainWindow):
                 "critical", "Review Not Saved", "The review could not be saved. Nothing changed.", str(exc)
             )
             return
+        # A refused A or B no longer applies once a review goes through.
+        for toast in self.statusBar().findChildren(ToastNotification):
+            if toast.property("refusal"):
+                toast.close()
         samples = self.graph_view.get_current_samples()
         self.graph_view.apply_peak_verdicts(self._peak_verdicts(compound_name, samples))
 

@@ -429,7 +429,7 @@ def import_session_overrides(
             "deleted_samples" in method_data
         )
 
-        _check_numbers(compounds, session_overrides)
+        _check_values(method_data)
 
         applied_count = 0
         skipped_count = 0
@@ -492,29 +492,35 @@ def import_session_overrides(
         return False, False
 
 
-def _check_numbers(compounds: list, session_overrides: list) -> None:
-    """Refuse a file holding a number the app itself could not have saved."""
+def _check_values(method_data: dict) -> None:
+    """Refuse a file holding a value the app itself could not have saved."""
 
-    def check(item: dict, positive: tuple = (), not_negative: tuple = ()) -> None:
-        for key in positive + not_negative:
+    def check(item: dict, allowed, *keys: str) -> None:
+        for key in keys:
             value = item.get(key)
-            if value is None and key not in positive:
-                continue
-            if (
-                isinstance(value, bool)
-                or not isinstance(value, (int, float))
-                or not math.isfinite(value)
-                or value < 0
-                or (value == 0 and key in positive)
+            # An empty value means the default, as in the database.
+            if value is not None and not (
+                isinstance(value, (int, float))
+                and not isinstance(value, bool)
+                and math.isfinite(value)
+                and allowed(value)
             ):
-                raise ValueError(f"{key} is {value!r} in {item}")
+                where = " in ".join(str(item[k]) for k in ("compound_name", "sample_name") if k in item)
+                raise ValueError(f"{key} is {value!r}" + (f" for {where}" if where else ""))
 
-    for override in session_overrides:
-        check(override, ("retention_time",), ("loffset", "roffset"))
-    for compound in compounds:
-        check(compound, (), ("rt_tolerance", "amount_in_std_mix", "int_std_amount"))
+    for key in ("compounds", "session_overrides", "deleted_samples"):
+        if not isinstance(method_data.get(key, []), list):
+            raise ValueError(f"{key} is not a list")
+    for window in method_data.get("session_overrides", []):
+        if not {"retention_time", "loffset", "roffset"} <= window.keys():
+            raise ValueError(f"the peak window of {window.get('compound_name')} is incomplete")
+        check(window, lambda v: v > 0, "retention_time")
+        check(window, lambda v: v >= 0, "loffset", "roffset")
+    for compound in method_data.get("compounds", []):
+        check(compound, lambda v: v >= 0, "rt_tolerance", "amount_in_std_mix", "int_std_amount")
         for ion in compound.get("ions") or []:
-            check(ion, ("mz",), ("expected_ratio", "ratio_tolerance"))
+            check(ion, lambda v: v > 0, "mz")
+            check(ion, lambda v: v >= 0, "expected_ratio", "ratio_tolerance")
 
 
 def _sync_deletions(
@@ -785,6 +791,7 @@ def validate_method_file(
                     f"Compounds missing required fields: {', '.join(missing_fields)}",
                 )
 
+        _check_values(method_data)
         return True, None
 
     except json.JSONDecodeError as e:

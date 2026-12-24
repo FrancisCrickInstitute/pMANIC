@@ -161,8 +161,10 @@ class CompoundRow(BaseModel):
         return result if result else None
 
 
-def validation_reasons(exc: ValidationError) -> str:
+def validation_reasons(exc: ValueError) -> str:
     """The reasons a row was refused, as one line for a message to the user."""
+    if not isinstance(exc, ValidationError):
+        return str(exc)
     return "; ".join(
         e["msg"].removeprefix("Value error, ")
         if e["type"] == "value_error"
@@ -258,6 +260,7 @@ def import_compound_excel(
         name = name.replace(' ', '').replace('_', '')
         return name
 
+    df = blank_cells_as_missing(df)
     # Apply normalization to columns
     df.columns = [_normalize_col(c) for c in df.columns]
     df = df.rename(
@@ -278,7 +281,7 @@ def import_compound_excel(
     # Rows without a name are notes or spacing, not compounds. Filtering keeps
     # the index, so error messages still give the spreadsheet row.
     if "name" in df.columns:
-        df = df[df["name"].notna() & df["name"].astype(str).str.strip().ne("")]
+        df = df[df["name"].notna()]
 
     mode = AnalysisMode.coerce(analysis_mode)
     if mode is AnalysisMode.UNLABELLED:
@@ -344,16 +347,12 @@ def import_compound_excel(
             me = row["me"] if pd.notna(row["me"]) else 0
 
             # Get new MRRF and MM file fields (normalized keys cover variants with spaces/underscores)
-            amount_in_std_mix = (
-                float(row["amountinstdmix"]) if "amountinstdmix" in row and pd.notna(row["amountinstdmix"]) else None
-            )
-            int_std_amount = (
-                float(row["intstdamount"]) if "intstdamount" in row and pd.notna(row["intstdamount"]) else None
-            )
+            amount_in_std_mix = _optional_float(row, "amountinstdmix")
+            int_std_amount = _optional_float(row, "intstdamount")
             mm_files = row["mmfiles"] if "mmfiles" in row and pd.notna(row["mmfiles"]) else None
             
             cr = CompoundRow(
-                compound_name=row["name"],
+                compound_name=str(row["name"]),
                 retention_time=row["tr"],
                 mass0=row["mass0"],
                 loffset=row["loffset"],
@@ -387,17 +386,15 @@ def import_compound_excel(
                     cr.deleted,
                 )
             )
-        except ValidationError as exc:
-            validation_errors.append(
-                f"row {idx + 2} ({row['name']}): {validation_reasons(exc)}"
-            )
+        except ValueError as exc:
+            validation_errors.append(f"row {idx + 2} ({row['name']}): {validation_reasons(exc)}")
 
     if validation_errors:
         raise ValueError(
             f"{path.name}: invalid compound data:\n" + "\n".join(validation_errors)
         )
 
-    _require_unique_names([p[0] for p in params], path)
+    require_unique_names([p[0] for p in params], path)
 
     # sql insert statement
     SQL = """
@@ -440,7 +437,13 @@ def import_compound_excel(
     return len(params)
 
 
-def _require_unique_names(names: list[str], path: Path) -> None:
+def blank_cells_as_missing(df: "pd.DataFrame") -> "pd.DataFrame":
+    """Treat a cell holding only spaces, or a formula that gives "", as an empty cell."""
+    # replace() would also turn a column of whole-number names into 101.0.
+    return df.mask(df.map(lambda cell: isinstance(cell, str) and not cell.strip()))
+
+
+def require_unique_names(names: list[str], path: Path) -> None:
     if not names:
         raise ValueError(f"{path.name} contains no compounds.")
     repeated = sorted({name for name in names if names.count(name) > 1})
@@ -451,11 +454,12 @@ def _require_unique_names(names: list[str], path: Path) -> None:
 def _optional_float(row: "pd.Series", key: str) -> Optional[float]:
     if key not in row or pd.isna(row[key]):
         return None
-    if isinstance(row[key], str) and not row[key].strip():
-        return None
-    value = float(row[key])
+    try:
+        value = float(row[key])
+    except (TypeError, ValueError):  # text, or a date
+        value = math.nan
     if not math.isfinite(value):
-        raise ValueError(f"{key} is not a finite number")
+        raise ValueError(f"{key} is {row[key]!r}, not a number")
     return value
 
 
@@ -555,7 +559,7 @@ def _import_unlabelled_dataframe(df: "pd.DataFrame", path: Path) -> int:
             ions_by_compound.append((name, channels))
             rt_tolerances.append((rt_tolerance, name))
         except (TypeError, ValueError) as exc:
-            reason = validation_reasons(exc) if isinstance(exc, ValidationError) else exc
+            reason = validation_reasons(exc).replace("mass0:", "QIon:")
             validation_errors.append(f"row {spreadsheet_row}: {reason}")
 
     if validation_errors:
@@ -563,7 +567,7 @@ def _import_unlabelled_dataframe(df: "pd.DataFrame", path: Path) -> int:
             f"{path.name}: invalid unlabelled compound data:\n"
             + "\n".join(validation_errors)
         )
-    _require_unique_names([c[0] for c in compounds], path)
+    require_unique_names([c[0] for c in compounds], path)
 
     compound_sql = """
         INSERT OR IGNORE INTO compounds

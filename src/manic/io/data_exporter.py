@@ -317,7 +317,8 @@ class DataExporter:
                 return _cb
 
             load_callback = _scaled_callback(0, 30)
-            sheet_callback = _scaled_callback(30, 100)
+            # 100 closes the progress dialog, so it waits for the finished file.
+            sheet_callback = _scaled_callback(30, 99)
 
             phase_timings: dict[str, float] = {}
 

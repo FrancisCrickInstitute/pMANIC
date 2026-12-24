@@ -63,9 +63,12 @@ def _read(cdf, path: Path, rt_range: tuple[float, float] | None) -> CdfFileData:
         index = index - index.dtype.type(points.start)
     mass = _plain(variables["mass_values"][points])
     intensity = _plain(variables["intensity_values"][points])
-    # A sum is finite only when every value is, and needs no mask array.
-    if mass.size and not (math.isfinite(mass.sum()) and math.isfinite(intensity.sum())):
-        raise ValueError("some masses or intensities are not numbers")
+    for name, values in (("masses", mass), ("intensities", intensity)):
+        # A sum is finite only when every value is, and needs no array of flags.
+        # Points masked as missing are left out, and a scan range may hold no others.
+        total = values.sum(dtype=np.float64)
+        if total is not np.ma.masked and not math.isfinite(total):
+            raise ValueError(f"some {name} are not numbers")
     return CdfFileData(
         sample_name=path.stem,
         file_path=str(path),
@@ -89,8 +92,10 @@ def _check_scans(cdf, path: Path, scan_time, scan_index) -> None:
     if not np.isfinite(times).all():
         raise ValueError("some scan times are not numbers")
     points = cdf.variables["mass_values"].size
-    if starts.size and (
-        starts[0] < 0 or starts[-1] > points or (np.diff(starts) < 0).any()
+    if cdf.variables["intensity_values"].size != points:
+        raise ValueError("there is not one intensity for each mass")
+    if starts.size < times.size or starts.size and (
+        starts[0] < 0 or starts[-1] > points or (starts[1:] < starts[:-1]).any()
     ):
         raise ValueError("scan_index does not match the mass data")
 

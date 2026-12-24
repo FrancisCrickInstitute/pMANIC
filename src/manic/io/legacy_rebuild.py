@@ -1,14 +1,19 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Optional
 
 import xlsxwriter
-from pydantic import ValidationError
 
 from manic.io.compound_reader import Compound
-from manic.io.compounds_import import CompoundRow, validation_reasons
+from manic.io.compounds_import import (
+    CompoundRow,
+    blank_cells_as_missing,
+    require_unique_names,
+    validation_reasons,
+)
 from manic.io.legacy_raw_values_reader import read_raw_values_workbook
 from manic.io.in_memory_provider import InMemoryDataProvider
 from manic.processors.eic_correction_manager import uncorrectable_reason
@@ -39,6 +44,7 @@ def _read_compounds_as_dicts(filepath: str) -> list[dict]:
     else:
         df = pd.read_csv(path)
 
+    df = blank_cells_as_missing(df)
     # Normalize columns to lower-case, strip
     df.columns = [c.strip().lower() for c in df.columns]
 
@@ -49,7 +55,7 @@ def _read_compounds_as_dicts(filepath: str) -> list[dict]:
         raise ValueError("Needs a labelled compound list, with mass0 and labelAtoms columns.")
 
     # Rows without a name are notes or spacing, as in the compound list import.
-    df = df[df["name"].notna() & df["name"].astype(str).str.strip().ne("")]
+    df = df[df["name"].notna()]
 
     out: list[dict] = []
     errors: list[str] = []
@@ -78,14 +84,13 @@ def _read_compounds_as_dicts(filepath: str) -> list[dict]:
             }
             # The same checks as the compound list import; a refused row is never skipped.
             checked = CompoundRow(**compound)
-            compound.update({k: getattr(checked, k) for k in ("label_atoms", "tbdms", "meox", "me")})
+            compound.update({k: getattr(checked, k) for k in ("label_atoms", "label_type", "tbdms", "meox", "me")})
             out.append(compound)
-        except ValidationError as exc:
-            errors.append(f"{where}: {validation_reasons(exc)}")
         except (TypeError, ValueError) as exc:
-            errors.append(f"{where}: {exc}")
+            errors.append(f"{where}: {validation_reasons(exc)}")
     if errors:
         raise ValueError("Invalid compound data:\n" + "\n".join(errors))
+    require_unique_names([c['compound_name'] for c in out], Path(filepath))
     return out
 
 
@@ -106,7 +111,9 @@ def rebuild_export_from_files(
     samples, raw_data = read_raw_values_workbook(raw_values_file)
 
     # The reader gives every sample the same columns, so any sample shows the count.
-    first = next(iter(raw_data.values()), {})
+    if not samples:
+        raise ValueError("The Raw Values workbook contains no samples.")
+    first = raw_data[samples[0]]
     absent = [c['compound_name'] for c in compounds if c['compound_name'] not in first]
     if absent:
         raise ValueError("Not in the Raw Values workbook: " + ", ".join(absent))

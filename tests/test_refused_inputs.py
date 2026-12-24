@@ -13,7 +13,7 @@ from manic.io.demo_dataset import generate_demo_dataset
 from manic.io.eic_importer import import_eics
 from manic.io.legacy_rebuild import rebuild_export_from_files
 from manic.models.analysis import AnalysisMode
-from manic.models.session_export import import_session_overrides
+from manic.models.session_export import import_session_overrides, validate_method_file
 
 
 def _damage(path, name, value):
@@ -35,6 +35,14 @@ def test_damaged_cdf_names_the_file(name, value):
         read_cdf_file(path)
 
 
+def test_cdf_range_with_only_missing_points_is_read():
+    demo = generate_demo_dataset(AnalysisMode.LABELLED)
+    path = next(demo.directory.glob("*.cdf"))
+    with Dataset(path, "r+") as cdf:
+        cdf.variables["intensity_values"][:] = np.ma.masked_all(cdf.variables["intensity_values"].size)
+    assert np.ma.getmaskarray(read_cdf_file(path).intensity).all()
+
+
 def test_cut_cdf_is_refused():
     demo = generate_demo_dataset(AnalysisMode.LABELLED)
     path = next(demo.directory.glob("*.cdf"))
@@ -48,6 +56,8 @@ def test_two_files_of_one_sample_are_refused():
     demo = generate_demo_dataset(AnalysisMode.LABELLED)
     import_compound_excel(demo.compound_list)
     path = next(demo.directory.glob("*.cdf"))
+    if path.with_suffix(".Cdf").exists():
+        pytest.skip("this file system ignores case, so it cannot hold both files")
     path.with_suffix(".Cdf").write_bytes(path.read_bytes())
     with pytest.raises(ValueError, match=path.stem):
         import_eics(demo.directory)
@@ -67,6 +77,7 @@ HEADERS = {
         ("labelled", "A,1,100,-0.1,0.1,0,,C,0,0,0,,,\n", "loffset"),
         ("labelled", "A,1,100,0.1,0.1,0,,C,1.5,0,0,,,\n", "tbdms"),
         ("labelled", "A,1,100,0.1,0.1,0,,C,0,0,0,,,\n" * 2, "more than once"),
+        ("labelled", "A,1,100,0.1,0.1,0,,C,0,0,0,abc,,\n", r"row 2 \(A\): amountinstdmix"),
         ("labelled", "", "no compounds"),
         ("unlabelled", "A,1,,0.1,100,101\n", "loffset"),
         ("unlabelled", "A,1,0.1,0.1,100,inf\n", "qualifierion1"),
@@ -79,6 +90,13 @@ def test_bad_compound_list(tmp_path, mode, rows, reason):
     with pytest.raises(ValueError, match=reason):
         import_compound_excel(path, mode)
     assert taken_compound_names() == set()
+
+
+def test_cells_holding_only_spaces_are_empty(tmp_path):
+    path = tmp_path / "list.csv"
+    path.write_text(HEADERS["labelled"] + "101,1,100,0.1,0.1,0, , , , , , , , \n")
+    assert import_compound_excel(path) == 1
+    assert taken_compound_names() == {"101"}
 
 
 def test_unlabelled_row_without_a_name_is_skipped(tmp_path):
@@ -94,6 +112,10 @@ def test_session_with_an_impossible_window_is_refused(tmp_path, change):
     path = tmp_path / "session.json"
     path.write_text(json.dumps({"compounds": [], "session_overrides": [{**window, **change}]}))
     assert import_session_overrides(str(path)) == (False, False)
+    assert next(iter(change)) in validate_method_file(str(path))[1]
+    window["loffset"] = None  # An old file's empty value means the compound's own.
+    path.write_text(json.dumps({"compounds": [], "session_overrides": [window]}))
+    assert import_session_overrides(str(path))[0]
 
 
 @pytest.mark.parametrize("samples, compound, reason", [(["s", "s"], "A", "more than once"), (["s"], "B", "A")])

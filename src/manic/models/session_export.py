@@ -29,6 +29,7 @@ from manic.processors.chromatographic_peak_deconvolution import (
     normalize_noise_gate,
     normalize_stringency,
 )
+from manic.utils.atomic_write import atomic_write
 from manic.validation.peak_verdict import PeakReview
 from manic.__version__ import __version__, APP_NAME
 from manic.models.analysis import AnalysisMode
@@ -360,7 +361,7 @@ def export_session_method(
         }
 
         # Write to JSON file
-        with open(json_path, "w", encoding="utf-8") as f:
+        with atomic_write(json_path) as partial, open(partial, "w", encoding="utf-8") as f:
             json.dump(method_data, f, indent=2, ensure_ascii=False)
 
         # Generate human-readable changelog

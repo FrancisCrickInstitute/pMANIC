@@ -14,6 +14,7 @@ Uses streaming approach for optimal memory usage and performance.
 
 import logging
 import time
+from contextlib import suppress
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -26,6 +27,7 @@ from manic.io.sample_reader import list_stale_samples
 from manic.models.analysis import AnalysisMode
 from manic.models.peak_review import get_peak_reviews
 from manic.models.session_activity import effective_tr_summaries
+from manic.utils.atomic_write import atomic_write
 from manic.validation.peak_verdict import PeakVerdict
 from manic.sheet_generators import (
     abundances as sheet_abundances,
@@ -248,6 +250,32 @@ class DataExporter:
         Raises:
             Exception: If export fails due to database or file system errors
         """
+        try:
+            with atomic_write(filepath) as partial:
+                self._write_workbook(
+                    partial,
+                    filepath,
+                    progress_callback,
+                    use_legacy_integration,
+                    include_carbon_enrichment,
+                )
+            return True
+        except ExportCancelled:
+            logger.info("Excel export cancelled: %s", filepath)
+            return False
+        except Exception as e:
+            logger.error(f"Excel export failed: {str(e)}")
+            raise
+
+    def _write_workbook(
+        self,
+        partial: Path,
+        filepath: str,
+        progress_callback,
+        use_legacy_integration: Optional[bool],
+        include_carbon_enrichment: bool,
+    ) -> None:
+        """Write the workbook to ``partial`` and the changelog beside ``filepath``."""
         workbook = None
         try:
             start_time = time.time()
@@ -322,7 +350,7 @@ class DataExporter:
             workbook = _time_phase(
                 "workbook_create",
                 lambda: xlsxwriter.Workbook(
-                    filepath,
+                    str(partial),
                     {
                         "constant_memory": True,  # Optimize for low RAM usage
                         "use_zip64": True,  # Handle large files
@@ -350,7 +378,7 @@ class DataExporter:
                     "Unlabelled targeted Excel export completed successfully: %s",
                     filepath,
                 )
-                return True
+                return
 
             # Create all worksheets
             if sheet_callback:
@@ -471,28 +499,11 @@ class DataExporter:
             _time_phase("changelog", lambda: self._generate_changelog(filepath))
             logger.info("Export phase timings summary: %s", phase_timings)
 
-            return True
-
-        except ExportCancelled:
+        except BaseException:
+            # Closing removes the workbook's own temporary files.
             if workbook is not None:
-                try:
+                with suppress(Exception):
                     workbook.close()
-                except Exception:
-                    pass
-            try:
-                Path(filepath).unlink(missing_ok=True)
-            except Exception:
-                pass
-            logger.info("Excel export cancelled: %s", filepath)
-            return False
-
-        except Exception as e:
-            logger.error(f"Excel export failed: {str(e)}")
-            # Clean up partial file if it exists
-            try:
-                Path(filepath).unlink(missing_ok=True)
-            except Exception as e:
-                pass
             raise
 
     def _calculate_background_ratios(self, compounds) -> Dict[str, float]:

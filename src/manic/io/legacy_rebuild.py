@@ -12,6 +12,7 @@ from manic.io.compounds_import import CompoundRow, validation_reasons
 from manic.io.legacy_raw_values_reader import read_raw_values_workbook
 from manic.io.in_memory_provider import InMemoryDataProvider
 from manic.processors.eic_correction_manager import uncorrectable_reason
+from manic.utils.atomic_write import atomic_write
 import pandas as pd
 
 from manic.sheet_generators import (
@@ -145,23 +146,20 @@ def rebuild_export_from_files(
     # Lightweight exporter-like context (only needs internal_standard_compound)
     exporter_ctx = SimpleNamespace(internal_standard_compound=internal_standard)
 
-    # Create workbook
-    workbook = xlsxwriter.Workbook(output_path, {
+    with atomic_write(output_path) as partial, xlsxwriter.Workbook(str(partial), {
         'constant_memory': True,
         'use_zip64': True,
-    })
+    }) as workbook:
+        # Sheets with progress segments
+        if progress_callback:
+            progress_callback(0)
 
-    # Sheets with progress segments
-    if progress_callback:
-        progress_callback(0)
+        sheet_raw_values.write(workbook, exporter_ctx, progress_callback, 0, 20, provider=provider)
+        sheet_corrected_values.write(workbook, exporter_ctx, progress_callback, 20, 40, provider=provider)
+        sheet_isotope_ratios.write(workbook, exporter_ctx, progress_callback, 40, 60, provider=provider)
+        sheet_label_incorporation.write(workbook, exporter_ctx, progress_callback, 60, 80, provider=provider)
+        sheet_abundances.write(workbook, exporter_ctx, progress_callback, 80, 100, provider=provider)
 
-    sheet_raw_values.write(workbook, exporter_ctx, progress_callback, 0, 20, provider=provider)
-    sheet_corrected_values.write(workbook, exporter_ctx, progress_callback, 20, 40, provider=provider)
-    sheet_isotope_ratios.write(workbook, exporter_ctx, progress_callback, 40, 60, provider=provider)
-    sheet_label_incorporation.write(workbook, exporter_ctx, progress_callback, 60, 80, provider=provider)
-    sheet_abundances.write(workbook, exporter_ctx, progress_callback, 80, 100, provider=provider)
-
-    workbook.close()
     if progress_callback:
         progress_callback(100)
     return True

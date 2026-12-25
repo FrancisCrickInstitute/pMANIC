@@ -231,7 +231,7 @@ impl<'a> VarProProblem<'a> {
         Some(res)
     }
 
-    /// Evaluate the exact Golub-Pereyra Jacobian `(channels * points, K * p)` row-major.
+    /// Evaluate the exact Golub-Pereyra Jacobian `(channels * points, K * p)` column-major.
     pub fn jacobian(&self, values: &[f64]) -> Option<Vec<f64>> {
         let k_cnt = self.component_count;
         let p_cnt = self.shape_model.param_count();
@@ -400,7 +400,7 @@ impl<'a> VarProProblem<'a> {
             }
         }
 
-        // Assemble Jacobian J ((ch * pts) x col_cnt), row-major.
+        // Assemble Jacobian J ((ch * pts) x col_cnt), column-major.
         let mut jac = vec![0.0; ch * pts * col_cnt];
         for c in 0..ch {
             let inv_scale = 1.0 / self.channel_scale[c];
@@ -409,16 +409,15 @@ impl<'a> VarProProblem<'a> {
             let mut grads_dot_r = vec![0.0; col_cnt];
             dot_columns(rc, &grads, pts, &mut grads_dot_r);
 
-            let jac_ch_off = c * pts * col_cnt;
             for col in 0..col_cnt {
                 let comp = col / p_cnt;
                 let w = coef[(1 + comp) * ch + c];
                 let gdr = grads_dot_r[col];
                 let pu = &proj_unit[col * pts..(col + 1) * pts];
                 let gid_comp = &gid[(1 + comp) * pts..(2 + comp) * pts];
+                let out = &mut jac[(col * ch + c) * pts..][..pts];
                 for i in 0..pts {
-                    jac[jac_ch_off + i * col_cnt + col] =
-                        (w * pu[i] + gid_comp[i] * gdr) * inv_scale;
+                    out[i] = (w * pu[i] + gid_comp[i] * gdr) * inv_scale;
                 }
             }
         }
@@ -468,7 +467,7 @@ mod tests {
                 let f_minus = prob.residual(&p_minus).expect("f-");
                 for i in 0..pts {
                     let fd = (f_plus[i] - f_minus[i]) / (2.0 * h);
-                    let ana = jac[i * n + j];
+                    let ana = jac[j * pts + i];
                     assert!(
                         (ana - fd).abs() < 1e-5 * fd.abs().max(1.0),
                         "shape={model:?} row={i} col={j} ana={ana} fd={fd}"

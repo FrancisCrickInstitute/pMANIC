@@ -10,6 +10,7 @@
 ///
 /// Up to four sums run side by side, because one ordered sum waits on every
 /// addition. Each still adds its rows in order, as a plain loop would.
+#[inline(always)]
 pub fn dot_columns(v: &[f64], cols: &[f64], m: usize, out: &mut [f64]) {
     for (cols, out) in cols.chunks(4 * m).zip(out.chunks_mut(4)) {
         match out.len() {
@@ -21,7 +22,7 @@ pub fn dot_columns(v: &[f64], cols: &[f64], m: usize, out: &mut [f64]) {
     }
 }
 
-#[inline]
+#[inline(always)]
 fn dot_block<const N: usize>(v: &[f64], cols: &[f64], m: usize, out: &mut [f64]) {
     let rows = v.len();
     let cols: [&[f64]; N] = std::array::from_fn(|j| &cols[j * m..j * m + rows]);
@@ -35,6 +36,7 @@ fn dot_block<const N: usize>(v: &[f64], cols: &[f64], m: usize, out: &mut [f64])
 }
 
 /// `y += a x`.
+#[inline(always)]
 pub fn add_scaled(y: &mut [f64], a: f64, x: &[f64]) {
     for (yi, xi) in y.iter_mut().zip(x) {
         *yi += a * xi;
@@ -43,6 +45,7 @@ pub fn add_scaled(y: &mut [f64], a: f64, x: &[f64]) {
 
 /// Apply `H = I - tau v v^T` to the first `v.len()` rows of each column of `cols`, whose
 /// columns start `m` apart.
+#[inline(always)]
 fn reflect_columns(v: &[f64], tau: f64, cols: &mut [f64], m: usize, dots: &mut [f64]) {
     let dots = &mut dots[..cols.len().div_ceil(m)];
     dot_columns(v, cols, m, dots);
@@ -58,6 +61,7 @@ fn column_pair(cols: &mut [f64], p: usize, q: usize, n: usize) -> (&mut [f64], &
     (&mut left[p * n..(p + 1) * n], &mut right[..n])
 }
 
+#[inline(always)]
 fn rotate(p: &mut [f64], q: &mut [f64], c: f64, s: f64) {
     for (x, y) in p.iter_mut().zip(q) {
         (*x, *y) = (c * *x - s * *y, s * *x + c * *y);
@@ -132,7 +136,26 @@ pub fn solve_linear_system(a: &mut [f64], b: &mut [f64], dim: usize, nrhs: usize
 /// - `U` is `rows x n` column-major, the rows of `a` only,
 /// - `s` is length `n` sorted in descending order (`s[0] >= ... >= s[n-1] >= 0`),
 /// - `V` is `n x n` column-major (NOT transposed, matching `V = VT.T` in SciPy's TRF).
+///
+/// Compiled twice, and the AVX2 copy runs where the processor has it. AVX2 only widens the
+/// loops. It brings no fused multiply-add, so every bit is the same.
 pub fn thin_svd(a: &[f64], diag: &[f64], rows: usize, n: usize) -> Option<(Vec<f64>, Vec<f64>, Vec<f64>)> {
+    #[cfg(target_arch = "x86_64")]
+    {
+        #[target_feature(enable = "avx2")]
+        unsafe fn wide(a: &[f64], diag: &[f64], rows: usize, n: usize) -> Option<(Vec<f64>, Vec<f64>, Vec<f64>)> {
+            thin_svd_body(a, diag, rows, n)
+        }
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: the processor has just reported AVX2.
+            return unsafe { wide(a, diag, rows, n) };
+        }
+    }
+    thin_svd_body(a, diag, rows, n)
+}
+
+#[inline(always)]
+fn thin_svd_body(a: &[f64], diag: &[f64], rows: usize, n: usize) -> Option<(Vec<f64>, Vec<f64>, Vec<f64>)> {
     let m = rows + diag.len();
     if n == 0 || m < n {
         return None;
@@ -438,5 +461,16 @@ mod tests {
             let from = j * (rows + n);
             assert_eq!(bits(&u[j * rows..(j + 1) * rows]), bits(&u_full[from..from + rows]));
         }
+    }
+
+    #[test]
+    fn thin_svd_gives_the_same_bits_with_and_without_avx2() {
+        let (rows, n) = (53, 5);
+        let a: Vec<f64> = (0..rows * n).map(|i| ((i * i + 3) as f64 * 0.7).sin()).collect();
+        let diag = [0.3, 0.0, 1.7, 0.2, 0.9];
+        let bits = |x: Vec<f64>| x.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+        let (u, s, v) = thin_svd(&a, &diag, rows, n).expect("dispatched");
+        let (u_plain, s_plain, v_plain) = thin_svd_body(&a, &diag, rows, n).expect("plain");
+        assert_eq!((bits(u), bits(s), bits(v)), (bits(u_plain), bits(s_plain), bits(v_plain)));
     }
 }

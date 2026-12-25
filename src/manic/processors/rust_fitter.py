@@ -63,18 +63,18 @@ def _load_library():
             lib = ctypes.CDLL(str(path))
             fn = lib.manic_fit_shape_candidate
             fn.argtypes = [
-                ctypes.POINTER(ctypes.c_double),  # x_rel
+                ctypes.c_void_p,  # x_rel
                 ctypes.c_size_t,  # points
-                ctypes.POINTER(ctypes.c_double),  # y
+                ctypes.c_void_p,  # y
                 ctypes.c_size_t,  # channels
-                ctypes.POINTER(ctypes.c_double),  # channel_scale
+                ctypes.c_void_p,  # channel_scale
                 ctypes.c_int,  # shape_model_code
-                ctypes.POINTER(ctypes.c_double),  # initial
-                ctypes.POINTER(ctypes.c_double),  # lower
-                ctypes.POINTER(ctypes.c_double),  # upper
+                ctypes.c_void_p,  # initial
+                ctypes.c_void_p,  # lower
+                ctypes.c_void_p,  # upper
                 ctypes.c_size_t,  # component_count
                 ctypes.c_size_t,  # max_nfev
-                ctypes.POINTER(ctypes.c_double),  # out_x
+                ctypes.c_void_p,  # out_x
                 ctypes.POINTER(ctypes.c_int),  # out_status
             ]
             fn.restype = ctypes.c_int
@@ -165,20 +165,19 @@ def fit_shape_candidate_rust(
     out_x = np.empty(expected_n, dtype=np.float64)
     out_status = ctypes.c_int(-1)
 
-    c_dbl_p = ctypes.POINTER(ctypes.c_double)
     ok = lib.manic_fit_shape_candidate(
-        x_arr.ctypes.data_as(c_dbl_p),
+        x_arr.ctypes.data,
         points,
-        y_arr.ctypes.data_as(c_dbl_p),
+        y_arr.ctypes.data,
         channels,
-        scale_arr.ctypes.data_as(c_dbl_p),
+        scale_arr.ctypes.data,
         shape_code,
-        init_arr.ctypes.data_as(c_dbl_p),
-        lower_arr.ctypes.data_as(c_dbl_p),
-        upper_arr.ctypes.data_as(c_dbl_p),
+        init_arr.ctypes.data,
+        lower_arr.ctypes.data,
+        upper_arr.ctypes.data,
         component_count,
         max_nfev,
-        out_x.ctypes.data_as(c_dbl_p),
+        out_x.ctypes.data,
         ctypes.byref(out_status),
     )
     if ok == -1:

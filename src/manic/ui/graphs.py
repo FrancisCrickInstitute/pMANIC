@@ -1422,6 +1422,7 @@ class GraphView(QWidget):
                 identity_for=self._sample_identity,
             )
             dialog.exec()
+            dialog.deleteLater()
 
         except Exception as e:
             logger.error(

@@ -1,6 +1,7 @@
 import logging
 import math
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
+from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Set
 
 import numpy as np
@@ -24,7 +25,8 @@ from PySide6.QtWidgets import (
 )
 
 from manic.constants import minimum_display_rt_window
-from manic.io.compound_reader import read_compound_with_session
+from manic.io.compound_reader import Compound, read_compound_with_session
+from manic.io.eic_reader import EIC
 from manic.io.sample_reader import list_stale_samples
 from manic.models.sample_fit_type import FIT_TYPE_LABELS, get_sample_fit_types
 from manic.models.sample_note import MAX_NOTE_CHARS, get_sample_notes, set_sample_note
@@ -265,6 +267,32 @@ class _ScaleMenuButton(QToolButton):
         pass
 
 
+@dataclass(frozen=True, slots=True)
+class DrawnResults:
+    """The inputs of every tile on screen, and the raw areas integrated from them."""
+
+    settings: tuple
+    eics: list[EIC]
+    compounds: dict[str, Compound]
+    raw_areas: dict[str, list[float]]
+
+    def unchanged(
+        self, settings: tuple, eics: list[EIC], compounds: dict[str, Compound]
+    ) -> set[str]:
+        """Samples whose tile and areas still hold; none when the grid itself differs."""
+        if settings != self.settings or [e.sample_name for e in eics] != [
+            e.sample_name for e in self.eics
+        ]:
+            return set()
+        return {
+            new.sample_name
+            for old, new in zip(self.eics, eics)
+            if compounds[new.sample_name] == self.compounds[new.sample_name]
+            and np.array_equal(new.time, old.time)
+            and np.array_equal(new.intensity, old.intensity)
+        }
+
+
 class GraphView(QWidget):
     """
     A grid of QtCharts tiles, one per sample, with data from the
@@ -408,6 +436,8 @@ class GraphView(QWidget):
         self._selected_plots: Set[ClickableChartView] = set()
 
         self._current_plots: List[ClickableChartView] = []
+        # Set by the window after a whole plot; clearing the grid for any other redraw drops it.
+        self.drawn: DrawnResults | None = None
 
         self._current_compound: str = ""
         self._current_samples: List[str] = []
@@ -601,9 +631,12 @@ class GraphView(QWidget):
         identity: IdentityAssessmentSet | None = None,
         eics=None,
         prepared_displays: dict | None = None,
+        unchanged: Collection[str] = (),
     ) -> None:
         """
         Build one mini-plot per active sample for the selected *compound*.
+
+        The tiles of ``unchanged`` samples, already on screen, keep their traces and axes.
         """
 
         if identity is not None and identity.compound_name != compound_name:
@@ -622,10 +655,11 @@ class GraphView(QWidget):
         kept_focus = focused.sample_name if focused is not None else None
 
         grid_host = self._scroll.widget()
-        if grid_host is not None:
+        if grid_host is not None and not unchanged:
             grid_host.setUpdatesEnabled(False)
         try:
-            self._clear_layout()
+            if not unchanged:
+                self._clear_layout()
             self._set_title(compound_name)
             if not samples:
                 self._hide_unused_tiles()
@@ -652,6 +686,7 @@ class GraphView(QWidget):
             self._last_validation_data = validation_data
 
             display_window = self._display_tr_windows.get(compound_name)
+            drawn_eics = []
             prepared_list = []
             scale_inputs: list[TileScaleInput] = []
             x_bounds_list: list[tuple[float, float]] = []
@@ -659,6 +694,9 @@ class GraphView(QWidget):
             for eic in eics:
                 compound = read_compound_with_session(eic.compound_name, eic.sample_name)
                 retention_times.append(compound.retention_time)
+                if eic.sample_name in unchanged:
+                    continue
+                drawn_eics.append(eic)
                 x_bounds = self._tile_x_bounds(eic.time, compound, display_window)
                 x_bounds_list.append(x_bounds)
                 prepared = (
@@ -685,12 +723,16 @@ class GraphView(QWidget):
                 )
             self._prepared_displays = {
                 (eic.sample_name, eic.compound_name): prepared
-                for eic, prepared in zip(eics, prepared_list)
+                for eic, prepared in zip(drawn_eics, prepared_list)
             }
             tile_axes = axes_for_tiles(self._y_scale_policy, scale_inputs)
             self._tr_text = retention_time_text(retention_times)
 
             self._update_channel_legend(compound_name, eics)
+
+            if unchanged:
+                self._redraw_tiles(drawn_eics, tile_axes, x_bounds_list, validation_data or {})
+                return
 
             with measure_time("build_plots_and_add_to_layout"):
                 plot_containers = [
@@ -740,9 +782,28 @@ class GraphView(QWidget):
             self._hide_unused_tiles()
             raise
         finally:
-            if grid_host is not None:
+            if grid_host is not None and not unchanged:
                 grid_host.setUpdatesEnabled(True)
             self._place_note_editor()
+
+    def _redraw_tiles(self, eics, tile_axes, x_bounds_list, verdicts) -> None:
+        """Redraw ``eics`` in the tiles they hold; every tile's caption and badges follow."""
+        changed = {
+            eic.sample_name: (eic, axis_scale, x_bounds)
+            for eic, axis_scale, x_bounds in zip(eics, tile_axes, x_bounds_list, strict=True)
+        }
+        for plot in self._current_plots:
+            tile = plot.parent()
+            if plot.sample_name in changed:
+                eic, axis_scale, x_bounds = changed[plot.sample_name]
+                self._update_chart_data(plot, eic, axis_scale=axis_scale, x_bounds=x_bounds)
+                tile.set_scale(axis_scale.scale_exp)
+            tile.set_caption(self._tile_caption_for(plot))
+            self._apply_validation_styling(
+                tile, verdicts.get(plot.sample_name, PeakVerdict.PASS)
+            )
+        self._prepared_displays.clear()
+        self._update_selection_summary()
 
     def set_display_tr_window(
         self, compound_name: str, tr_window: float | None
@@ -2434,6 +2495,7 @@ class GraphView(QWidget):
         container.set_note(self._notes.get((self._current_compound, sample_name), ""))
 
     def _clear_layout(self, force_destroy: bool = False) -> None:
+        self.drawn = None
         if not self._layout:
             return
 

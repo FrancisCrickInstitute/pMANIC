@@ -84,6 +84,7 @@ from manic.processors.display_deconvolution import (
 )
 from manic.processors.eic_processing import get_eics_for_compound
 from manic.processors.integration import calculate_peak_areas
+from manic.processors.tile_y_scale import YScalePolicy
 from manic.models.database import clear_database, get_connection, reset_database
 from manic.models.peak_review import get_peak_reviews, set_peak_review
 from manic.models.sample_fit_type import set_sample_fit_type
@@ -95,7 +96,7 @@ from manic.processors.fit_prefetch import (
     prefetch_display_fits_async,
     start_pool,
 )
-from manic.ui.graphs import GraphView
+from manic.ui.graphs import DrawnResults, GraphView
 from manic.ui.plot_tile import LARGE_TILE, TILE_GAP
 from manic.ui.left_toolbar import Toolbar
 from manic.ui.post_load_checklist_dialog import PostLoadChecklistDialog
@@ -484,7 +485,7 @@ class MainWindow(QMainWindow):
             self.on_session_data_applied
         )
         self.toolbar.integration.session_data_restored.connect(
-            self.on_session_data_restored
+            self.on_session_data_applied
         )
         self.toolbar.integration.data_regeneration_requested.connect(
             self.on_data_regeneration_requested
@@ -1486,6 +1487,8 @@ class MainWindow(QMainWindow):
             self._validation_provider = DataProvider(
                 use_legacy_integration=self.use_legacy_integration,
             )
+        if internal_standard:
+            self._validation_provider.drop_changed_areas(internal_standard, samples)
         verdicts = {}
         for sample in samples:
             try:
@@ -1538,7 +1541,9 @@ class MainWindow(QMainWindow):
             use_corrected=self.graph_view.use_corrected,
         )
 
-    def on_plot_button(self, compound_name, samples):
+    def on_plot_button(self, compound_name, samples, *, edited: bool = False):
+        """Plot every sample; after an ``edited`` peak window or curve fit, only the tiles
+        whose own settings or EIC changed."""
         if not compound_name or compound_name.startswith("- No"):
             return
 
@@ -1548,7 +1553,11 @@ class MainWindow(QMainWindow):
             self._show_no_samples(compound_name)
             return
 
-        self._lookahead_timer.stop()
+        drawn = self.graph_view.drawn if edited else None
+        # Set again only once everything below has worked.
+        self.graph_view.drawn = None
+        if not edited:
+            self._lookahead_timer.stop()
         compound_reads = ExitStack()
         try:
             if samples:
@@ -1556,22 +1565,42 @@ class MainWindow(QMainWindow):
                     compound_reads_cached(compound_name, samples)
                 )
                 eics = get_eics_for_compound(compound_name, samples)
+                compounds_by_sample = {
+                    eic.sample_name: read_compound_with_session(
+                        eic.compound_name, eic.sample_name
+                    )
+                    for eic in eics
+                }
+                settings = (
+                    compound_name,
+                    self.graph_view.use_corrected,
+                    self.use_legacy_integration,
+                    self.graph_view._y_scale_policy,
+                    self.graph_view.display_tr_window_for(compound_name),
+                )
+                unchanged = set()
+                if (
+                    drawn is not None
+                    # These tie every tile to the changed ones.
+                    and self.graph_view._y_scale_policy is not YScalePolicy.SHARED_EXTRACT
+                    and compound_name != self.toolbar.get_internal_standard()
+                ):
+                    unchanged = drawn.unchanged(settings, eics, compounds_by_sample)
+                changed_eics = [e for e in eics if e.sample_name not in unchanged]
                 if not self._reusing_fits:
                     prefetch_display_fits(
                         compound_name,
                         samples,
                         use_corrected=self.graph_view.use_corrected,
-                        eics=eics,
+                        eics=changed_eics,
                     )
                 with measure_time("total_plotting_speed"):
                     prepared_displays = {}
-                    raw_areas_by_sample: dict[str, list[float]] = {}
-                    compounds_by_sample: dict[str, object] = {}
-                    for eic in eics:
-                        compound = read_compound_with_session(
-                            eic.compound_name, eic.sample_name
-                        )
-                        compounds_by_sample[eic.sample_name] = compound
+                    raw_areas_by_sample: dict[str, list[float]] = {
+                        name: drawn.raw_areas[name] for name in unchanged
+                    }
+                    for eic in changed_eics:
+                        compound = compounds_by_sample[eic.sample_name]
                         prepared = plot_display(
                             eic.time,
                             eic.intensity,
@@ -1621,6 +1650,7 @@ class MainWindow(QMainWindow):
                         identity=identity,
                         eics=eics,
                         prepared_displays=prepared_displays,
+                        unchanged=unchanged,
                     )
 
                 # A re-plot of the same compound keeps its selection (graph view).
@@ -1641,7 +1671,11 @@ class MainWindow(QMainWindow):
                     eics=eics,
                     raw_areas_by_sample=raw_areas_by_sample,
                 )
-                self._schedule_lookahead_prefetch(compound_name, samples)
+                self.graph_view.drawn = DrawnResults(
+                    settings, eics, compounds_by_sample, raw_areas_by_sample
+                )
+                if not edited:
+                    self._schedule_lookahead_prefetch(compound_name, samples)
         except LookupError as err:
             msg_box = self._create_message_box("warning", "Missing data", str(err))
             msg_box.exec()
@@ -2023,68 +2057,17 @@ class MainWindow(QMainWindow):
             self.settings_window.refresh()
 
     def on_session_data_applied(self, compound_name: str, sample_names: list):
-        logger.info(f"Session data applied for {compound_name}, refreshing plots")
-
-        try:
-            if self._validation_provider is not None:
-                self._validation_provider.invalidate_cache()
-
-            self.graph_view.set_display_tr_window(
-                compound_name,
-                self.toolbar.integration.display_window_for(compound_name),
-            )
-            current_samples = self.graph_view.get_current_samples()
-            validation_data = self._peak_verdicts(compound_name, current_samples)
-
-            provider, identity = self._identity_snapshot(compound_name, current_samples)
-            # The refresh re-selects the tiles, and selection_changed refills the fields.
-            self.graph_view.refresh_plots_with_session_data(
-                validation_data, identity=identity
-            )
-            self._refresh_mode_charts(
-                compound_name, current_samples, identity=identity, provider=provider
-            )
-
-        except Exception as e:
-            logger.error(f"Failed to refresh plots after session data update: {e}")
-            msg_box = self._create_message_box(
-                "warning",
-                "Refresh Failed",
-                f"Failed to refresh plots with updated parameters: {str(e)}",
-            )
-            msg_box.exec()
-
-    def on_session_data_restored(self, compound_name: str, sample_names: list):
-        """Handle when session data is restored - refresh plots to show default parameters"""
-        logger.info(f"Session data restored for {compound_name}, refreshing plots")
-
-        try:
-            if self._validation_provider is not None:
-                self._validation_provider.invalidate_cache()
-
-            self.graph_view.set_display_tr_window(
-                compound_name,
-                self.toolbar.integration.display_window_for(compound_name),
-            )
-            current_samples = self.graph_view.get_current_samples()
-            validation_data = self._peak_verdicts(compound_name, current_samples)
-
-            provider, identity = self._identity_snapshot(compound_name, current_samples)
-            self.graph_view.refresh_plots_with_session_data(
-                validation_data, identity=identity
-            )
-            self._refresh_mode_charts(
-                compound_name, current_samples, identity=identity, provider=provider
-            )
-
-        except Exception as e:
-            logger.error(f"Failed to refresh plots after session data restore: {e}")
-            msg_box = self._create_message_box(
-                "warning",
-                "Refresh Failed",
-                f"Failed to refresh plots after restore: {str(e)}",
-            )
-            msg_box.exec()
+        """A peak window was applied or reset: redraw the tiles it changed."""
+        logger.info(f"Peak window changed for {compound_name}, refreshing plots")
+        self.graph_view.set_display_tr_window(
+            compound_name,
+            self.toolbar.integration.display_window_for(compound_name),
+        )
+        self.on_plot_button(
+            self.graph_view.get_current_compound(),
+            self.graph_view.get_current_samples(),
+            edited=True,
+        )
 
     def on_display_window_changed(self, compound_name: str, tr_window: float):
         """Update the plotted x-axis half-window without re-extracting or changing areas."""
@@ -3051,13 +3034,13 @@ class MainWindow(QMainWindow):
             normalize_noise_gate(compound.deconvolution_noise_gate),
         )
 
-    def _replot_current_selection(self) -> None:
+    def _replot_current_selection(self, *, edited: bool = False) -> None:
         if not (self.cdf_data_loaded and self.compound_data_loaded):
             return
         compound = self.toolbar.get_selected_compound()
         samples = self.toolbar.get_selected_samples()
         if compound and samples:
-            self.on_plot_button(compound, samples)
+            self.on_plot_button(compound, samples, edited=edited)
 
     def apply_mass_tolerance(self, new_value: float) -> None:
         if new_value == self.mass_tolerance:
@@ -3161,9 +3144,7 @@ class MainWindow(QMainWindow):
             grouped.setdefault(fit_type, []).append(sample_name)
         for fit_type, names in grouped.items():
             set_sample_fit_type(compound_name, names, fit_type)
-        if self._validation_provider is not None:
-            self._validation_provider.invalidate_cache()
-        self._replot_current_selection()
+        self._replot_current_selection(edited=True)
 
     def _apply_deconvolution_to_all(self, new_level: str, new_fit: str, new_gate: str) -> bool:
         """Confirm with the user, then overwrite every compound. False when nothing changed."""

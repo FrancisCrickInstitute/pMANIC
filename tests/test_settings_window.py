@@ -183,7 +183,7 @@ def test_qualifier_ratios_save_writes_tolerance_and_null(
         window.compound_data_loaded = True
         window.toolbar.update_compound_list(["Target"], selected_name="Target")
         replots = []
-        monkeypatch.setattr(window, "_replot_current_selection", lambda: replots.append(1))
+        monkeypatch.setattr(window, "_replot_current_selection", lambda **_k: replots.append(1))
         window.open_settings_window()
         settings = window.settings_window
         _select_page(settings, "Qualifier ratios")
@@ -428,7 +428,7 @@ def test_deconvolution_page_saves_per_sample_override_and_clear(
     )
     replots = []
     monkeypatch.setattr(
-        labelled_window, "_replot_current_selection", lambda: replots.append(1)
+        labelled_window, "_replot_current_selection", lambda **_k: replots.append(1)
     )
 
     labelled_window.open_settings_window()

@@ -120,6 +120,8 @@ class DataProvider:
         self._bulk_raw_sample_data_cache: Dict[str, Dict[str, List[float]]] = {}
         self._bulk_observed_rt_cache: Dict[str, Dict[str, Optional[float]]] = {}
         self._targeted_area_cache: Dict[tuple, List[float]] = {}
+        # The settings and EIC id behind each targeted area, for drop_changed_areas.
+        self._targeted_area_inputs: Dict[tuple, tuple] = {}
         self._has_quantifier_cache: Dict[str, bool] = {}
         self._active_samples_cache: Optional[List[str]] = None
         self._corrector_local = threading.local()
@@ -138,9 +140,40 @@ class DataProvider:
         self._bulk_raw_sample_data_cache.clear()
         self._bulk_observed_rt_cache.clear()
         self._targeted_area_cache.clear()
+        self._targeted_area_inputs.clear()
         self._has_quantifier_cache.clear()
         self._active_samples_cache = None
         self._cache_valid = False
+
+    @staticmethod
+    def _eic_ids(compound_name: str) -> Dict[str, int]:
+        # An EIC is replaced, never updated, and ids are never reused: a new trace has a new id.
+        with get_connection() as conn:
+            return {
+                row["sample_name"]: row["id"]
+                for row in conn.execute(
+                    "SELECT sample_name, id FROM eic WHERE compound_name = ?",
+                    (compound_name,),
+                )
+            }
+
+    def drop_changed_areas(self, compound_name: str, sample_names: Sequence[str]) -> None:
+        """Forget the areas whose settings or EIC are not those they were integrated from."""
+        from manic.io.compound_reader import read_compounds_with_session
+
+        if self._cache_valid:
+            self.invalidate_cache()
+        eic_ids = self._eic_ids(compound_name)
+        try:
+            compounds = read_compounds_with_session(compound_name, list(sample_names))
+        except LookupError:  # deleted
+            compounds = dict.fromkeys(sample_names)
+        for sample_name, compound in compounds.items():
+            key = (sample_name, compound_name)
+            inputs = (compound, eic_ids.get(sample_name))
+            if self._targeted_area_inputs.get(key) != inputs:
+                self._targeted_area_cache.pop(key, None)
+                self._targeted_area_inputs[key] = inputs
 
     def seed_compound_raw_areas(
         self,
@@ -156,6 +189,7 @@ class DataProvider:
         """
         raw_label_type = None
         loaded_label_type = False
+        eic_ids = self._eic_ids(compound_name)
         for sample_name, raw_areas in raw_areas_by_sample.items():
             compound = compounds_by_sample.get(sample_name)
             if compound is None:
@@ -195,6 +229,10 @@ class DataProvider:
             else:
                 seeded = list(raw_areas)
             self._targeted_area_cache[(sample_name, compound_name)] = seeded
+            self._targeted_area_inputs[(sample_name, compound_name)] = (
+                compound,
+                eic_ids.get(sample_name),
+            )
 
     def get_all_compounds(self) -> List[dict]:
         with get_connection() as conn:

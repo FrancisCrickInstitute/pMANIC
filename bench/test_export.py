@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from openpyxl import load_workbook
 
+from manic.io import data_provider
 from manic.io.data_exporter import DataExporter
 from manic.io.sample_reader import list_active_samples
 
@@ -15,7 +16,10 @@ def test_export(case, db, benchmark, repeat, tmp_path):
         exporter.export_to_excel(path, include_carbon_enrichment=case.labelled)
         return path
 
-    path = benchmark.pedantic(export, rounds=repeat)
+    # Without the areas an earlier round finished, so every round integrates.
+    path = benchmark.pedantic(
+        export, setup=data_provider._finished_results.clear, rounds=repeat
+    )
     wb = load_workbook(path, read_only=True)
     try:
         assert {"Raw Values", "Abundances"} <= set(wb.sheetnames)

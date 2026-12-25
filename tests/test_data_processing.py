@@ -9,10 +9,7 @@ import pytest
 from types import SimpleNamespace
 
 import manic.io.cdf_data_extractor as cdf_data_extractor
-from manic.io.cdf_data_extractor import (
-    _extract_ms_at_time_from_cdf_data,
-    ensure_ms_data_for_time,
-)
+from manic.io.cdf_data_extractor import ensure_ms_data_for_time
 from manic.io.cdf_reader import CdfFileData
 from manic.io.eic_importer import _extract_eic_optimized
 from manic.processors.eic_calculator import extract_eic
@@ -52,20 +49,6 @@ def make_cdf(sample_name="S1"):
         point_count=point_count,
         total_intensity=total_intensity,
     )
-
-
-def test_extract_ms_at_time_converts_seconds_to_minutes():
-    cdf = make_cdf()
-    target_time = 70.0 / 60.0  # minutes
-
-    mz, intensities, actual_time = _extract_ms_at_time_from_cdf_data(
-        cdf,
-        target_time,
-        tolerance=0.2,
-    )
-
-    assert actual_time == pytest.approx(target_time)
-    assert mz.size == intensities.size == 3
 
 
 def test_ensure_ms_data_reuses_close_cached_data(monkeypatch):

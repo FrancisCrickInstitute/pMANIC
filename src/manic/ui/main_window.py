@@ -1524,7 +1524,8 @@ class MainWindow(QMainWindow):
         if idx + 1 >= len(names):
             return
         self._lookahead_target = (names[idx + 1], list(samples))
-        self._lookahead_timer.start(150)
+        # Longer than a held arrow key's repeat, so flicking through starts no fits.
+        self._lookahead_timer.start(100)
 
     def _run_lookahead_prefetch(self) -> None:
         target = self._lookahead_target

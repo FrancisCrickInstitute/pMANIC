@@ -35,6 +35,7 @@ class CompoundListWidget(QListWidget):
         self.itemSelectionChanged.connect(self._center_current_item)
         self._pending_selection_index = None
         self._context_item: QListWidgetItem | None = None
+        self.user_is_choosing = False
 
         self._show_empty()
 
@@ -103,7 +104,18 @@ class CompoundListWidget(QListWidget):
         # is still under the cursor.
         if event.button() == Qt.RightButton:
             self._context_item = self.itemAt(event.position().toPoint())
-        super().mousePressEvent(event)
+        self.user_is_choosing = event.button() == Qt.LeftButton
+        try:
+            super().mousePressEvent(event)
+        finally:
+            self.user_is_choosing = False
+
+    def keyPressEvent(self, event):
+        self.user_is_choosing = True
+        try:
+            super().keyPressEvent(event)
+        finally:
+            self.user_is_choosing = False
 
     def _show_context_menu(self, position):
         """Show context menu when right-clicking on a compound"""

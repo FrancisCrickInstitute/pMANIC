@@ -3,8 +3,9 @@ from collections.abc import Iterable
 from typing import List, NamedTuple
 
 from PySide6.QtCore import QEvent, QPoint, QSettings, QSignalBlocker, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QAction
+from PySide6.QtGui import QAction, QWindow
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QHBoxLayout,
     QLabel,
@@ -52,6 +53,16 @@ INSPECTOR_GAP, FOLDED_GAP = 12, 8
 # Between the Peak window and the Deconvolution heading under it.
 DECONVOLUTION_GAP = 8
 Y_SCALE_SETTING = "view/y_scale_policy"
+_STEP_KEYS = (
+    Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_PageUp, Qt.Key.Key_PageDown,
+    Qt.Key.Key_Home, Qt.Key.Key_End,
+)
+_INPUT_EVENTS = (
+    QEvent.Type.ShortcutOverride, QEvent.Type.Shortcut, QEvent.Type.KeyPress,
+    QEvent.Type.InputMethod, QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease,
+    QEvent.Type.MouseButtonDblClick, QEvent.Type.Wheel, QEvent.Type.ContextMenu,
+    QEvent.Type.Drop, QEvent.Type.Close,
+)
 
 
 class _BrowseList(NamedTuple):
@@ -232,6 +243,8 @@ class Toolbar(QWidget):
         self._fit_timer = QTimer(self)
         self._fit_timer.setSingleShot(True)
         self._fit_timer.timeout.connect(self.fit_inspector)
+        self._selection_timer = QTimer(self, singleShot=True, interval=0)
+        self._selection_timer.timeout.connect(self.on_compound_selection_changed)
         for watched in (browse, inspector_content):
             watched.installEventFilter(self)
         for section in (self.samples_section, self.peak_section, self.deconvolution_section):
@@ -381,7 +394,32 @@ class Toolbar(QWidget):
         self.inspector.setVisible(self._raw_loaded)
         self._fit_timer.start()
 
+    def _ends_choosing(self, watched, event) -> bool:
+        """Whether an event is user input other than stepping on through the compounds."""
+        kind = event.type()
+        if kind == QEvent.Type.MetaCall:
+            # A native menu bar triggers its actions this way, with no input event.
+            return isinstance(watched, QAction)
+        if kind not in _INPUT_EVENTS:
+            return False
+        if kind == QEvent.Type.ShortcutOverride:
+            return event.key() not in _STEP_KEYS
+        if isinstance(watched, QWindow):
+            return False  # The widget the input is for gets it next.
+        if kind == QEvent.Type.KeyPress:
+            return event.key() not in _STEP_KEYS or watched not in (
+                self.compound_list, self.compound_filter
+            )
+        if kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease):
+            return (
+                event.button() != Qt.MouseButton.LeftButton
+                or watched is not self.compound_list.viewport()
+            )
+        return True
+
     def eventFilter(self, watched, event):
+        if self._selection_timer.isActive() and self._ends_choosing(watched, event):
+            self.on_compound_selection_changed()
         if event.type() in (QEvent.Type.LayoutRequest, QEvent.Type.Resize):
             self._fit_timer.start()
         return super().eventFilter(watched, event)
@@ -578,7 +616,16 @@ class Toolbar(QWidget):
         """
         Handler for when the selection changes in the compounds list widget.
         Emits the custom signal with the selected compound.
+
+        A key press or click in the list waits until the input already queued is read, so
+        moving fast plots only the last compound. Any other input plots it first.
         """
+        if self.compound_list.user_is_choosing:
+            self._selection_timer.start()
+            QApplication.instance().installEventFilter(self)
+            return
+        self._selection_timer.stop()
+        QApplication.instance().removeEventFilter(self)
         selected_items = self.compound_list.selectedItems()
         if selected_items:
             selected_text = selected_items[0].text()
@@ -633,6 +680,8 @@ class Toolbar(QWidget):
         Avoid infinite recursion via signals.
         Returns a string.
         """
+        if self._selection_timer.isActive():
+            self.on_compound_selection_changed()
         selected_items = self.compound_list.selectedItems()
         if selected_items:
             return selected_items[0].text()

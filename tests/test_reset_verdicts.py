@@ -69,3 +69,34 @@ def test_reset_paints_verdicts_for_the_default_window(qapp, monkeypatch):
     assert _tile_verdicts(window) == {"S1": "fail", "S2": "fail"}
     _navigate_back(window)
     assert _tile_verdicts(window) == {"S1": "fail", "S2": "fail"}
+
+
+def test_ratio_and_reference_peak_changes_refresh_the_verdicts(qapp, monkeypatch):
+    # T is 0.1 of the corrected IS M+0 peak and about 0.9 of its M+1 peak.
+    _seed(target_rt=5.0)
+    with database.get_connection() as conn:
+        conn.execute(
+            "UPDATE compounds SET label_atoms = 1, formula = 'C3H7NO2' WHERE compound_name = 'IS'"
+        )
+        traces = [_gaussian(TIME, 5.0, 0.03, height) for height in (1e5, 1.5e4)]
+        conn.execute(
+            "UPDATE eic SET y_axis = ? WHERE compound_name = 'IS'",
+            (zlib.compress(np.concatenate(traces).tobytes()),),
+        )
+    window = _window(monkeypatch)
+    passed, failed = ({sample: verdict for sample in SAMPLES} for verdict in ("pass", "fail"))
+    assert _tile_verdicts(window) == passed
+
+    window.apply_min_peak_area_ratio(0.5)
+    assert _tile_verdicts(window) == failed
+    # A y-scale replot reuses the last verdicts, so they must be the new ones.
+    window.graph_view._replot_current()
+    assert _tile_verdicts(window) == failed
+
+    window.apply_internal_standard_reference_isotope(1)
+    assert _tile_verdicts(window) == passed
+    window.apply_internal_standard_reference_isotope(0)
+    assert _tile_verdicts(window) == failed
+    window.apply_min_peak_area_ratio(0.0)
+    assert _tile_verdicts(window) == passed
+    window.close()

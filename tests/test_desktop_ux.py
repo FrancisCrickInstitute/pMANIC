@@ -3,12 +3,16 @@ import time
 
 from PySide6.QtCore import QObject, QSettings, Qt, QThread, Signal
 from PySide6.QtGui import QCloseEvent, QKeySequence
+import pytest
 
+from manic.io import eic_importer
+from manic.models import database
 from manic.utils.recent_files import RecentFiles
 from manic.validation.peak_verdict import PeakVerdict
 from manic.utils.workers import ExportWorker
 
 from conftest import _make_window
+from test_failed_reload_restores_tolerance import _write_cdf
 
 
 def test_close_event_ignores_loaded_session_when_declined(
@@ -295,6 +299,65 @@ def test_close_event_waits_for_running_import_or_reload_thread(
     assert not thread.isRunning()
     assert window._thread is None
     assert checklist_opened == []
+
+
+@pytest.mark.parametrize("job", ["import", "regeneration", "reload"])
+def test_quitting_stops_a_running_job_after_the_file_it_is_reading(
+    qapp, empty_db, monkeypatch, tmp_path, job
+):
+    samples = [f"S{i}" for i in range(4)]
+    with database.get_connection() as conn:
+        conn.execute(
+            "INSERT INTO compounds (compound_name, retention_time, loffset, roffset, "
+            "mass0, label_atoms) VALUES ('Alanine', 5.0, 0.2, 0.2, 100.0, 0)"
+        )
+        for sample in samples:
+            _write_cdf(tmp_path / f"{sample}.cdf")
+            if job != "import":
+                conn.execute(
+                    "INSERT INTO samples (sample_name, file_name) VALUES (?, ?)",
+                    (sample, str(tmp_path / f"{sample}.cdf")),
+                )
+    window = _make_window(monkeypatch)
+    window._skip_close_guard = False
+    window.compound_data_loaded = True
+    window._update_menu_states()
+    monkeypatch.setattr(window, "_confirm", lambda *args, **kwargs: True)
+    messages = []
+    monkeypatch.setattr(
+        window, "_create_message_box", lambda *args: messages.append(args)
+    )
+    reads = []
+    read_cdf_file = eic_importer.read_cdf_file
+
+    def read_until_quit(*args):
+        reads.append(args)
+        deadline = time.monotonic() + 2
+        while (
+            not QThread.currentThread().isInterruptionRequested()
+            and time.monotonic() < deadline
+        ):
+            time.sleep(0.001)
+        return read_cdf_file(*args)
+
+    monkeypatch.setattr(eic_importer, "read_cdf_file", read_until_quit)
+    if job == "import":
+        window._load_cdf_folder(str(tmp_path), remember=False)
+    elif job == "regeneration":
+        window.on_data_regeneration_requested("Alanine", 0.2, samples, 5.0)
+    else:
+        window._on_mass_tolerance_changed(0.3)
+    [thread] = window.findChildren(QThread)
+    while not reads:
+        time.sleep(0.001)
+
+    window.close()
+    assert not thread.isRunning()
+    qapp.processEvents()
+    assert len(reads) == 1
+    assert messages == []
+    with database.get_connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM eic").fetchone()[0] == 0
 
 
 def test_refresh_after_session_import_clears_screen_when_all_compounds_deleted(

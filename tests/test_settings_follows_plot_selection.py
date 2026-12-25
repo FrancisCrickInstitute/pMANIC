@@ -26,7 +26,7 @@ def test_open_deconvolution_page_follows_plot_selection_and_keeps_unsaved_edits(
         conn.execute("INSERT INTO samples (sample_name) VALUES ('S2')")
     window.compound_data_loaded = True
     window.toolbar.update_compound_list(["Alanine"], selected_name="Alanine")
-    monkeypatch.setattr(window, "_replot_current_selection", lambda: None)
+    monkeypatch.setattr(window, "_replot_current_selection", lambda **_k: None)
     selected: list[str] = []
     monkeypatch.setattr(window.graph_view, "get_selected_samples", lambda: list(selected))
 

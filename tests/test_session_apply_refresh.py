@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QLineEdit
 from conftest import _gaussian, _make_window
 from manic.io.compound_reader import read_compound_with_session
 from manic.models import database
+from manic.validation.peak_verdict import PeakVerdict
 
 SAMPLES = ["S1", "S2"]
 
@@ -96,3 +97,78 @@ def test_apply_refreshes_fields_and_charts_once(qapp, monkeypatch):
     _drain_events()
 
     assert sorted(calls) == ["charts", "fields"]
+
+
+def test_an_edit_keeps_only_results_that_still_hold(qapp, monkeypatch):
+    """An edit of S2 redraws S2 alone, and S1 too once anything behind S1 has changed."""
+    _seed(["A", "Std"])
+    window = _window(monkeypatch, ["A", "Std"])
+    window.toolbar.on_internal_standard_selected("Std")
+    grid = window.graph_view
+    replotted = []
+    plot_compound = grid.plot_compound
+    monkeypatch.setattr(
+        grid,
+        "plot_compound",
+        lambda *a, unchanged=(), **k: replotted.append(set(SAMPLES) - set(unchanged))
+        or plot_compound(*a, unchanged=unchanged, **k),
+    )
+
+    def edit_s2(loffset):
+        replotted.clear()
+        grid.select_samples(["S2"])
+        _apply_loffset(window, loffset)
+        return replotted[0]
+
+    def shown():
+        return (
+            window.summary.total_abundance._current_abundances.tolist(),
+            dict(grid._last_validation_data),
+            [
+                [(p.x(), p.y()) for s in plot.chart().series() if s.isVisible() for p in s.points()]
+                for plot in grid._current_plots
+            ],
+        )
+
+    def assert_as_a_full_plot():
+        kept = shown()
+        window.on_plot_button("A", SAMPLES)
+        assert kept == shown()
+
+    window.on_plot_button("A", SAMPLES)
+    assert edit_s2("0.03") == {"S2"}
+    assert_as_a_full_plot()
+
+    with database.get_connection() as conn:
+        conn.execute(
+            "INSERT INTO session_activity (compound_name, sample_name, retention_time, "
+            "loffset, roffset) VALUES ('A', 'S1', 5.0, 0.01, 0.01)"
+        )
+    assert edit_s2("0.04") == {"S1", "S2"}
+    assert_as_a_full_plot()
+
+    # Extraction writes a new row: first for A in S1, then for the standard in S1.
+    for compound, factor, redrawn in (("A", 1e3, {"S1", "S2"}), ("Std", 1e6, {"S2"})):
+        before = shown()
+        with database.get_connection() as conn:
+            x_axis, y_axis = conn.execute(
+                "SELECT x_axis, y_axis FROM eic WHERE compound_name = ? AND sample_name = 'S1'",
+                (compound,),
+            ).fetchone()
+            louder = np.frombuffer(zlib.decompress(y_axis)) * factor
+            conn.execute(
+                "DELETE FROM eic WHERE compound_name = ? AND sample_name = 'S1'", (compound,)
+            )
+            conn.execute(
+                "INSERT INTO eic (sample_name, compound_name, x_axis, y_axis, rt_window, "
+                "extraction_rt) VALUES ('S1', ?, ?, ?, 0.5, 5.0)",
+                (compound, x_axis, zlib.compress(louder.tobytes())),
+            )
+        assert edit_s2("0.05" if compound == "A" else "0.06") == redrawn
+        assert shown() != before
+        if compound == "Std":
+            assert grid._last_validation_data["S1"] is PeakVerdict.FAIL
+        assert_as_a_full_plot()
+
+    grid.set_use_corrected(True)
+    assert edit_s2("0.07") == set(SAMPLES)

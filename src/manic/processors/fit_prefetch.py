@@ -294,4 +294,3 @@ def prefetch_display_fits_async(
 def discard_prefetched() -> None:
     with deconv._prefetched_lock:
         deconv._prefetched.clear()
-    deconv._probe.windows = {}

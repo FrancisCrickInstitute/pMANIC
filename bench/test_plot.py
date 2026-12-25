@@ -12,7 +12,9 @@ from manic.models.analysis import AnalysisContext
 from manic.processors.chromatographic_peak_deconvolution import (
     _fit_joint_component_model_cached,
     _fit_single_component_model_cached,
+    _probe,
 )
+from manic.processors.integration import _edge_lines
 from manic.ui.main_window import MainWindow
 from manic.utils.utils import apply_app_stylesheet
 
@@ -20,6 +22,8 @@ from manic.utils.utils import apply_app_stylesheet
 def _clear_fit_caches() -> None:
     _fit_single_component_model_cached.cache_clear()
     _fit_joint_component_model_cached.cache_clear()
+    _edge_lines.cache_clear()
+    _probe.__dict__.pop("windows", None)
 
 
 def _make_window(case, qapp, *, plot: bool = True):

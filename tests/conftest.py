@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
+from manic.io import data_provider
 from manic.models import database
 from manic.models.analysis import AnalysisContext, AnalysisMode
 from manic.ui.main_window import MainWindow
@@ -30,6 +31,7 @@ def qapp():
 def empty_db(tmp_path, monkeypatch):
     db_path = tmp_path / "test.db"
     monkeypatch.setattr(database, "DB_FILE", db_path)
+    data_provider._finished_results.clear()
     with database.get_connection() as conn:
         conn.executescript(SCHEMA.read_text(encoding="utf-8"))
     return db_path

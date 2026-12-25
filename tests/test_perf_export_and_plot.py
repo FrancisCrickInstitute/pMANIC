@@ -8,6 +8,7 @@ from concurrent.futures import Future
 import numpy as np
 import pytest
 
+from manic.io import data_provider
 from manic.io.compound_reader import read_compound_with_session
 from manic.io.data_provider import DataProvider, _integrate_task
 from manic.models import database
@@ -216,6 +217,7 @@ def test_bulk_export_reuses_parent_cached_fits_and_observed_rt(monkeypatch):
     eics = get_eics_for_compound("Target", samples)
     first_compound = read_compound_with_session("Target", eics[0].sample_name)
     plot_display(eics[0].time, eics[0].intensity, first_compound, use_corrected=False)
+    data_provider._finished_results.clear()
     partial_provider = DataProvider()
     partial_provider.load_bulk_sample_data()
     partial_areas = {s: partial_provider.get_compound_areas(s, "Target") for s in samples}
@@ -235,6 +237,7 @@ def test_bulk_export_reuses_parent_cached_fits_and_observed_rt(monkeypatch):
         raise AssertionError("start_pool should not be called when all fits are cached")
 
     monkeypatch.setattr("manic.processors.fit_prefetch.start_pool", fail_start_pool)
+    data_provider._finished_results.clear()
     warm_provider = DataProvider()
     warm_provider.load_bulk_sample_data()
     warm_areas = {s: warm_provider.get_compound_areas(s, "Target") for s in samples}
@@ -250,6 +253,97 @@ def test_bulk_export_reuses_parent_cached_fits_and_observed_rt(monkeypatch):
     for sample in samples:
         assert by_sample[sample].observed_rt == cold_identity[sample].observed_rt
         assert by_sample[sample].status == cold_identity[sample].status
+
+
+def _export_data(use_legacy: bool = False) -> tuple:
+    provider = DataProvider(use_legacy_integration=use_legacy)
+    corrected = provider.load_bulk_sample_data()
+    return corrected, provider._bulk_raw_sample_data_cache, provider._bulk_observed_rt_cache
+
+
+def _seed_shoulder_db() -> None:
+    time = np.linspace(4.5, 5.5, 101)
+    peak = 1000 * np.exp(-0.5 * ((time - 5.0) / 0.03) ** 2)
+    trace = 50 * time + peak + 600 * np.exp(-0.5 * ((time - 5.09) / 0.03) ** 2)
+    y = np.vstack([trace, 0.4 * trace, 0.2 * trace])
+    with database.get_connection() as conn:
+        conn.execute("INSERT INTO samples (sample_name) VALUES ('S1')")
+        conn.execute(
+            "INSERT INTO compounds (compound_name, retention_time, loffset, roffset, mass0, "
+            "label_atoms, formula, label_type, tbdms, meox, me, baseline_correction, "
+            "deconvolution_level, deconvolution_fit_type, deconvolution_noise_gate) "
+            "VALUES ('Target', 5.0, 0.15, 0.15, 200.0, 2, 'C5H9N3O2', 'C', 0, 0, 0, 0, "
+            "'4', 'auto', 'balanced')"
+        )
+        conn.execute(
+            "INSERT INTO eic (sample_name, compound_name, x_axis, y_axis, rt_window) "
+            "VALUES ('S1', 'Target', ?, ?, 0.5)",
+            (zlib.compress(time.tobytes()), zlib.compress(y.tobytes())),
+        )
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        "UPDATE compounds SET retention_time = 5.09",
+        "UPDATE compounds SET loffset = 0.05",
+        "UPDATE compounds SET roffset = 0.05",
+        "UPDATE compounds SET baseline_correction = 1",
+        "UPDATE compounds SET deconvolution_level = 'off'",
+        "UPDATE compounds SET deconvolution_fit_type = 'emg'",
+        "UPDATE compounds SET formula = 'C9H9N3O2'",
+        "UPDATE compounds SET label_type = 'N'",
+        "UPDATE compounds SET tbdms = 2",
+        "UPDATE compounds SET meox = 1",
+        "UPDATE compounds SET me = 3",
+        "INSERT INTO session_activity (compound_name, sample_name, retention_time, loffset, "
+        "roffset) VALUES ('Target', 'S1', 5.09, 0.05, 0.05)",
+        "INSERT INTO sample_fit_type (compound_name, sample_name, fit_type) "
+        "VALUES ('Target', 'S1', 'emg')",
+        "legacy",
+        "traces",
+    ],
+)
+def test_repeat_export_reuses_results_until_an_input_changes(edit, monkeypatch):
+    _seed_shoulder_db()
+    first = _export_data()
+    with monkeypatch.context() as patch:
+        patch.setattr(data_provider, "_run_integration", None)
+        assert _export_data() == first, "an unchanged export must not integrate again"
+
+    if edit == "traces":
+        with database.get_connection() as conn:
+            y = np.frombuffer(zlib.decompress(conn.execute("SELECT y_axis FROM eic").fetchone()[0]))
+            conn.execute("UPDATE eic SET y_axis = ?", (zlib.compress((y * 1.001).tobytes()),))
+    elif edit != "legacy":
+        with database.get_connection() as conn:
+            conn.execute(edit)
+    after = _export_data(use_legacy=edit == "legacy")
+    data_provider._finished_results.clear()
+    assert after == _export_data(use_legacy=edit == "legacy")
+    assert after != first
+
+
+def test_failed_results_are_not_reused(monkeypatch):
+    _seed_shoulder_db()
+    deconv._fit_joint_component_model_cached.cache_clear()
+    deconv._fit_single_component_model_cached.cache_clear()
+
+    def out_of_memory(*_args, **_kwargs):
+        raise MemoryError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(deconv, "_fit_joint_component_model", out_of_memory)
+        with pytest.raises(MemoryError):
+            _export_data()
+    assert not data_provider._finished_results
+    assert _export_data()[0]["S1"]["Target"][0] > 0
+
+    data_provider._finished_results.clear()
+    with database.get_connection() as conn:
+        conn.execute("UPDATE compounds SET formula = 'C5Fe1'")
+    assert _export_data()[0] == {"S1": {}}
+    assert not data_provider._finished_results
 
 
 def test_batched_assess_unlabelled_identities_matches_per_sample():

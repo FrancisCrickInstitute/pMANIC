@@ -349,9 +349,13 @@ def test_a_masked_scan_index_extracts_the_same_eic_as_a_plain_one():
     assert eic.intensity.sum() > 0
 
 
-def test_extract_eic_refuses_a_scan_index_that_goes_back():
+@pytest.mark.parametrize("masked", [False, True])
+def test_extract_eic_refuses_a_scan_index_that_goes_back(masked):
     cdf = make_cdf()
-    cdf = dataclasses.replace(cdf, scan_index=cdf.scan_index[::-1].copy())
+    index = cdf.scan_index[::-1].copy()
+    if masked:
+        index = np.ma.array(index, mask=True)
+    cdf = dataclasses.replace(cdf, scan_index=index)
 
     with pytest.raises(ValueError):
         extract_eic("Cmp", 1.0, 100.0, cdf, rt_window=10)

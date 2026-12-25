@@ -1,7 +1,7 @@
 import logging
 import os
 import sqlite3
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack, closing, nullcontext
 from pathlib import Path
 
 import numpy as np
@@ -1579,8 +1579,13 @@ class MainWindow(QMainWindow):
                 compounds_by_sample = {
                     eic.sample_name: compound for eic, compound in zip(eics, compounds)
                 }
-                displays = stream_displays(
-                    eics, compounds, use_corrected=self.graph_view.use_corrected
+                # Closed on failure too: an error dialog would keep its queued fits alive.
+                displays = compound_reads.enter_context(
+                    closing(
+                        stream_displays(
+                            eics, compounds, use_corrected=self.graph_view.use_corrected
+                        )
+                    )
                 )
                 for eic, compound, prepared in zip(eics, compounds, displays):
                     prepared_displays[(eic.sample_name, eic.compound_name)] = (

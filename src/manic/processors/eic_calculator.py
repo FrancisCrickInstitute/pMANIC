@@ -85,7 +85,7 @@ def _extract_eic_with_times(
     else:
         ends = np.append(cdf.scan_index[idx[1:]], len(cdf.mass))
 
-    if np.any(ends < starts):
+    if np.any(np.asarray(ends) < np.asarray(starts)):
         raise ValueError("scan_index must not decrease")
 
     # A masked scan index cannot bound a slice, so it keeps the per-scan path too.

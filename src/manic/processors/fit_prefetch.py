@@ -183,6 +183,12 @@ def stream_displays(eics, compounds, *, use_corrected: bool) -> Iterator[PlotDis
         running.update((key, (batch, index)) for index, key in enumerate(waiting))
         waiting.clear()
 
+    def drop_queued() -> None:
+        for future, index in running.values():
+            if index is not None:
+                future.cancel()
+        running.clear()
+
     probed = []
     for eic, compound in pairs:
         shown, missing = _probe(lambda: display(eic, compound))
@@ -220,7 +226,7 @@ def stream_displays(eics, compounds, *, use_corrected: bool) -> Iterator[PlotDis
                     broken = pool or _pool  # Every fit may be a look-ahead one.
                     if isinstance(error, BrokenExecutor) and broken is not None:
                         reset_pool(broken)
-                    running.clear()
+                    drop_queued()
                     break
                 ok, fitted = result if index is None else result[index]
                 if ok:
@@ -229,9 +235,7 @@ def stream_displays(eics, compounds, *, use_corrected: bool) -> Iterator[PlotDis
             yield display(eic, compound) if missing or shown is None else shown
     finally:
         # A plot that failed partway must not leave its fits queued ahead of the next.
-        for future, index in running.values():
-            if index is not None:
-                future.cancel()
+        drop_queued()
 
 
 def prefetch_display_fits_async(

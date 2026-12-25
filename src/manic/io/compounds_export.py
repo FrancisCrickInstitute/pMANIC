@@ -16,6 +16,7 @@ from manic.models.session_activity import (
     effective_window_summaries,
     format_range,
 )
+from manic.utils.atomic_write import atomic_write
 
 LABELLED_HEADERS = (
     "name",
@@ -133,20 +134,15 @@ def write_compound_list_workbook(
     headers: Sequence[str],
     rows: Sequence[Sequence],
 ) -> Path:
-    """Write a compound-list .xlsx workbook, removing any truncated file on error."""
+    """Write a compound-list .xlsx workbook; an error keeps any file already there."""
     path = Path(filepath)
-    try:
-        with xlsxwriter.Workbook(str(path)) as workbook:
-            worksheet = workbook.add_worksheet("Compounds")
-            for col, header in enumerate(headers):
-                worksheet.write_string(0, col, header)
-            for row_idx, values in enumerate(rows, start=1):
-                for col, value in enumerate(values):
-                    _write_cell(worksheet, row_idx, col, value)
-    except Exception:
-        # The workbook still closes on an error, so remove the truncated file it wrote.
-        path.unlink(missing_ok=True)
-        raise
+    with atomic_write(path) as partial, xlsxwriter.Workbook(str(partial)) as workbook:
+        worksheet = workbook.add_worksheet("Compounds")
+        for col, header in enumerate(headers):
+            worksheet.write_string(0, col, header)
+        for row_idx, values in enumerate(rows, start=1):
+            for col, value in enumerate(values):
+                _write_cell(worksheet, row_idx, col, value)
     return path
 
 

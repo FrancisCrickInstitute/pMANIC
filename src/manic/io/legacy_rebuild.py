@@ -1,17 +1,23 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Optional
 
 import xlsxwriter
-from pydantic import ValidationError
 
 from manic.io.compound_reader import Compound
-from manic.io.compounds_import import CompoundRow, validation_reasons
+from manic.io.compounds_import import (
+    CompoundRow,
+    blank_cells_as_missing,
+    require_unique_names,
+    validation_reasons,
+)
 from manic.io.legacy_raw_values_reader import read_raw_values_workbook
 from manic.io.in_memory_provider import InMemoryDataProvider
 from manic.processors.eic_correction_manager import uncorrectable_reason
+from manic.utils.atomic_write import atomic_write
 import pandas as pd
 
 from manic.sheet_generators import (
@@ -38,6 +44,7 @@ def _read_compounds_as_dicts(filepath: str) -> list[dict]:
     else:
         df = pd.read_csv(path)
 
+    df = blank_cells_as_missing(df)
     # Normalize columns to lower-case, strip
     df.columns = [c.strip().lower() for c in df.columns]
 
@@ -48,7 +55,7 @@ def _read_compounds_as_dicts(filepath: str) -> list[dict]:
         raise ValueError("Needs a labelled compound list, with mass0 and labelAtoms columns.")
 
     # Rows without a name are notes or spacing, as in the compound list import.
-    df = df[df["name"].notna() & df["name"].astype(str).str.strip().ne("")]
+    df = df[df["name"].notna()]
 
     out: list[dict] = []
     errors: list[str] = []
@@ -65,25 +72,25 @@ def _read_compounds_as_dicts(filepath: str) -> list[dict]:
                 'mass0': float(row['mass0']),
                 'loffset': float(row['loffset']),
                 'roffset': float(row['roffset']),
-                'label_atoms': int(row['labelatoms']),
+                'label_atoms': row['labelatoms'],
                 'formula': get_opt('formula'),
                 'label_type': get_opt('labeltype', 'C') or 'C',
-                'tbdms': int(get_opt('tbdms', 0) or 0),
-                'meox': int(get_opt('meox', 0) or 0),
-                'me': int(get_opt('me', 0) or 0),
+                'tbdms': get_opt('tbdms', 0),
+                'meox': get_opt('meox', 0),
+                'me': get_opt('me', 0),
                 'amount_in_std_mix': float(get_opt('amountinstdmix', None)) if pd.notna(get_opt('amountinstdmix', float('nan'))) else None,
                 'int_std_amount': float(get_opt('intstdamount', None)) if pd.notna(get_opt('intstdamount', float('nan'))) else None,
                 'mm_files': get_opt('mmfiles', None),
             }
             # The same checks as the compound list import; a refused row is never skipped.
-            CompoundRow(**compound)
+            checked = CompoundRow(**compound)
+            compound.update({k: getattr(checked, k) for k in ("label_atoms", "label_type", "tbdms", "meox", "me")})
             out.append(compound)
-        except ValidationError as exc:
-            errors.append(f"{where}: {validation_reasons(exc)}")
         except (TypeError, ValueError) as exc:
-            errors.append(f"{where}: {exc}")
+            errors.append(f"{where}: {validation_reasons(exc)}")
     if errors:
         raise ValueError("Invalid compound data:\n" + "\n".join(errors))
+    require_unique_names([c['compound_name'] for c in out], Path(filepath))
     return out
 
 
@@ -104,11 +111,16 @@ def rebuild_export_from_files(
     samples, raw_data = read_raw_values_workbook(raw_values_file)
 
     # The reader gives every sample the same columns, so any sample shows the count.
-    first = next(iter(raw_data.values()), {})
+    if not samples:
+        raise ValueError("The Raw Values workbook contains no samples.")
+    first = raw_data[samples[0]]
+    absent = [c['compound_name'] for c in compounds if c['compound_name'] not in first]
+    if absent:
+        raise ValueError("Not in the Raw Values workbook: " + ", ".join(absent))
     mismatched = []
     for comp in compounds:
         name, expected = comp['compound_name'], comp['label_atoms'] + 1
-        if name in first and len(first[name]) != expected:
+        if len(first[name]) != expected:
             mismatched.append(f"{name} (expected {expected}, found {len(first[name])})")
     if mismatched:
         raise ValueError(
@@ -145,23 +157,20 @@ def rebuild_export_from_files(
     # Lightweight exporter-like context (only needs internal_standard_compound)
     exporter_ctx = SimpleNamespace(internal_standard_compound=internal_standard)
 
-    # Create workbook
-    workbook = xlsxwriter.Workbook(output_path, {
+    with atomic_write(output_path) as partial, xlsxwriter.Workbook(str(partial), {
         'constant_memory': True,
         'use_zip64': True,
-    })
+    }) as workbook:
+        # Sheets with progress segments
+        if progress_callback:
+            progress_callback(0)
 
-    # Sheets with progress segments
-    if progress_callback:
-        progress_callback(0)
+        sheet_raw_values.write(workbook, exporter_ctx, progress_callback, 0, 20, provider=provider)
+        sheet_corrected_values.write(workbook, exporter_ctx, progress_callback, 20, 40, provider=provider)
+        sheet_isotope_ratios.write(workbook, exporter_ctx, progress_callback, 40, 60, provider=provider)
+        sheet_label_incorporation.write(workbook, exporter_ctx, progress_callback, 60, 80, provider=provider)
+        sheet_abundances.write(workbook, exporter_ctx, progress_callback, 80, 100, provider=provider)
 
-    sheet_raw_values.write(workbook, exporter_ctx, progress_callback, 0, 20, provider=provider)
-    sheet_corrected_values.write(workbook, exporter_ctx, progress_callback, 20, 40, provider=provider)
-    sheet_isotope_ratios.write(workbook, exporter_ctx, progress_callback, 40, 60, provider=provider)
-    sheet_label_incorporation.write(workbook, exporter_ctx, progress_callback, 60, 80, provider=provider)
-    sheet_abundances.write(workbook, exporter_ctx, progress_callback, 80, 100, provider=provider)
-
-    workbook.close()
     if progress_callback:
         progress_callback(100)
     return True

@@ -97,8 +97,9 @@ class Toolbar(QWidget):
     def __init__(
         self,
         analysis_mode: AnalysisMode | str = AnalysisMode.LABELLED,
+        parent: QWidget | None = None,
     ):
-        super().__init__()
+        super().__init__(parent)
         self.analysis_mode = AnalysisMode.coerce(analysis_mode)
         self.setObjectName("toolbar")  # Required for CSS targeting
         self.y_scale_policy = YScalePolicy.PER_TILE_EXTRACT
@@ -113,8 +114,15 @@ class Toolbar(QWidget):
         self._raw_loaded = False
         self._compounds_loaded = False
 
+        # Outermost first: each new parent restyles everything already inside a widget.
+        main_layout = QVBoxLayout(self)
+        # The children stop short of the right border so it runs the full height.
+        main_layout.setContentsMargins(0, 0, 1, 0)
+        main_layout.setSpacing(0)
+
         header = QWidget()
         header.setObjectName("sidebarHeader")
+        main_layout.addWidget(header)
         header_layout = QVBoxLayout(header)
         header_layout.setContentsMargins(10, 12, 10, 10)
         header_layout.setSpacing(2)
@@ -128,6 +136,8 @@ class Toolbar(QWidget):
 
         browse = QWidget()
         browse.setObjectName("sidebarBrowse")
+        # The lists hug their rows with the Peak window right under them; the rest stays below.
+        main_layout.addWidget(browse, 1)
         browse_layout = QVBoxLayout(browse)
         browse_layout.setContentsMargins(16, 14, 16, INSPECTOR_GAP)
         browse_layout.setSpacing(8)
@@ -171,6 +181,8 @@ class Toolbar(QWidget):
 
         inspector_content = QWidget()
         inspector_content.setObjectName("sidebarInspector")
+        main_layout.addWidget(inspector_content)
+        main_layout.addStretch(0)
         inspector_content.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         inspector_layout = QVBoxLayout(inspector_content)
         inspector_layout.setContentsMargins(16, INSPECTOR_GAP, 16, 4)
@@ -238,16 +250,6 @@ class Toolbar(QWidget):
             section.toggled.connect(self._fit_timer.start)
 
         self._build_scale_actions()
-
-        main_layout = QVBoxLayout(self)
-        # The children stop short of the right border so it runs the full height.
-        main_layout.setContentsMargins(0, 0, 1, 0)
-        main_layout.setSpacing(0)
-        main_layout.addWidget(header)
-        # The lists hug their rows with the Peak window right under them; the rest stays below.
-        main_layout.addWidget(browse, 1)
-        main_layout.addWidget(inspector_content)
-        main_layout.addStretch(0)
 
         # A wider sidebar only pads its rows; the grid makes better use of the room.
         self.setMaximumWidth(480)

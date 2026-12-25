@@ -389,20 +389,6 @@ def restore_compounds(compound_names: List[str]) -> int:
 # =============================================================================
 
 
-def soft_delete_sample(sample_name: str) -> bool:
-    """
-    Soft delete a sample by setting deleted = 1.
-    Returns True if sample was found and deleted.
-    """
-    with get_connection() as conn:
-        cursor = conn.execute(
-            "UPDATE samples SET deleted = 1 WHERE sample_name = ? AND deleted = 0",
-            (sample_name,)
-        )
-        success = cursor.rowcount > 0
-        return success
-
-
 def soft_delete_samples(sample_names: List[str]) -> int:
     """
     Soft delete multiple samples by setting deleted = 1.

@@ -1,6 +1,6 @@
 import logging
 import time
-import zlib
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,9 +13,15 @@ from manic.io.cdf_reader import read_cdf_file
 from manic.io.compound_reader import Compound, read_compound
 from manic.models.database import get_connection
 from manic.models.session_activity import PendingRegeneration, SessionActivityService
-from manic.processors.eic_calculator import EIC, EmptyRtWindowError, extract_eic
-from manic.io.tic_reader import store_tic_data
-from manic.io.ms_reader import store_ms_data_batch
+from manic.processors.eic_calculator import (
+    EIC,
+    EmptyRtWindowError,
+    _extract_eic_with_times,
+    extract_eic,
+    nominal_masses,
+)
+from manic.io.tic_reader import _store_tic_data_with_conn
+from manic.io.ms_reader import _compress_array, _store_ms_data_batch_with_conn
 
 logger = logging.getLogger(__name__)
 
@@ -60,18 +66,6 @@ def _extract_rt_window_covering_offsets(
 
 
 # ─────────────────────────── Utility Functions ────────────────────────────
-def _compress(arr: np.ndarray) -> bytes:
-    """Compress numpy array to optimized byte stream for database storage.
-
-    Args:
-        arr: Input numpy array to compress
-
-    Returns:
-        Zlib-compressed bytes in float64 format
-    """
-    return zlib.compress(arr.astype(np.float64).tobytes())
-
-
 def _iter_compounds(conn, include_deleted: bool = False):
     """Iterate over compounds in the database.
 
@@ -195,6 +189,9 @@ def _extract_all_eics_for_file(
     # Calculate scan times in minutes once, reuse for all compounds in this file
     # This vectorized approach eliminates redundant array operations
     times = cdf_data.scan_time / 60.0
+    # The kernel unmasks masked points scan by scan, so it cannot share these.
+    masked = np.ma.isMaskedArray(cdf_data.mass)
+    file_nominal = None if masked else nominal_masses(cdf_data.mass, mass_tol)
 
     # Process each compound using cached CDF data and pre-computed time array
     for i, target in enumerate(compounds):
@@ -203,8 +200,7 @@ def _extract_all_eics_for_file(
             # Treat the caller's rt_window as a minimum rather than silently
             # clipping compounds whose configured offsets are wider.
             target_rt_window = max(float(rt_window), target.required_rt_window)
-            # Use optimized extraction algorithm that leverages cached computations
-            eic = _extract_eic_optimized(
+            eic = _extract_eic_with_times(
                 target.compound_name,
                 target.retention_time,
                 target.mass0,
@@ -214,6 +210,7 @@ def _extract_all_eics_for_file(
                 target_rt_window,
                 target.label_atoms,
                 target.target_mzs,
+                file_nominal,
             )
 
             # Prepare compressed data tuple for batch database insertion
@@ -221,8 +218,8 @@ def _extract_all_eics_for_file(
             eic_data = (
                 eic.sample_name,  # Sample identifier
                 eic.compound_name,  # Compound identifier
-                _compress(eic.time),  # Compressed time array (zlib)
-                _compress(eic.intensity),  # Compressed intensity array (zlib)
+                _compress_array(eic.time),  # Compressed time array (zlib)
+                _compress_array(eic.intensity),  # Compressed intensity array (zlib)
                 target_rt_window,  # Retention time window used for extraction
                 target.retention_time,
             )
@@ -234,71 +231,12 @@ def _extract_all_eics_for_file(
             # looking like a compound with no scans.
             skipped_count += 1
 
-        # Maintain original progress reporting behavior for GUI consistency
-        if progress_cb:
-            progress_cb(done_so_far + i + 1, total_work)
+        # Each call repaints a dialog, so report only a new whole percentage.
+        done = done_so_far + i + 1
+        if progress_cb and done * 100 // total_work > (done - 1) * 100 // total_work:
+            progress_cb(done, total_work)
 
     return eic_batch, skipped_count
-
-
-def _extract_eic_optimized(
-    compound_name,
-    t_r,
-    target_mz,
-    cdf,
-    times,
-    mass_tol,
-    rt_window,
-    label_atoms,
-    target_mzs=None,
-):
-    """
-    MEMORY-OPTIMIZED EIC extraction algorithm with pre-computed time arrays.
-
-    This optimized version eliminates redundant computation by reusing the pre-calculated
-    time array across all compounds for a single CDF file. The core algorithm remains
-    identical to the original extract_eic() function, ensuring identical results.
-
-    Key Optimization:
-    - Original: Converts cdf.scan_time/60.0 for every compound (~1-2ms per compound)
-    - Optimized: Reuses single time array calculation across all compounds
-    - Savings: For 100 compounds = ~100-200ms saved per file
-
-    Algorithm:
-    1. Use pre-computed time array to find scans within retention time window
-    2. Extract mass and intensity data for relevant scans using vectorized operations
-    3. Apply isotopologue-aware peak integration using numpy.bincount()
-    4. Return structured EIC data identical to original implementation
-
-    Args:
-        compound_name: Target compound identifier
-        t_r: Expected retention time (minutes)
-        target_mz: Target m/z for M+0 isotopologue
-        cdf: Pre-loaded CDF file data structure
-        times: PRE-COMPUTED scan times in minutes (optimization parameter)
-        mass_tol: Mass tolerance offset for MANIC's asymmetric matching method (Da)
-        rt_window: Retention time search window (±minutes)
-        label_atoms: Number of labeled atoms for isotopologue analysis
-
-    Returns:
-        EIC: Structured object containing time series and intensity data
-
-    Raises:
-        EmptyRtWindowError: If no scans found within specified RT window
-    """
-    from manic.processors.eic_calculator import _extract_eic_with_times
-
-    return _extract_eic_with_times(
-        compound_name,
-        t_r,
-        target_mz,
-        cdf,
-        times,
-        mass_tol,
-        rt_window,
-        label_atoms,
-        target_mzs,
-    )
 
 
 def _extract_ms_at_retention_times(cdf, retention_times, tolerance=0.1):
@@ -414,6 +352,9 @@ def import_eics(
     cdf_files = [p for p in directory.iterdir() if p.suffix.lower() == ".cdf"]
     if not cdf_files:
         raise FileNotFoundError("No .CDF files found in the selected directory.")
+    repeated = [n for n, count in Counter(p.stem for p in cdf_files).items() if count > 1]
+    if repeated:
+        raise ValueError(f"More than one CDF file for: {', '.join(sorted(repeated))}")
 
     # Retrieve all active compounds for processing
     with get_connection() as conn:
@@ -440,22 +381,22 @@ def import_eics(
     # then explicitly clears data before loading the next file.
     # ============================================================================
 
-    for cdf_path in cdf_files:
-        # Load CDF file once per file, then process all compounds
-        # This approach minimizes file I/O operations
-        cdf_data = read_cdf_file(cdf_path)
+    # One transaction for the folder: a file that cannot be read leaves nothing behind.
+    with get_connection() as conn:
+        for cdf_path in cdf_files:
+            # Load CDF file once per file, then process all compounds
+            # This approach minimizes file I/O operations
+            cdf_data = read_cdf_file(cdf_path)
 
-        try:
-            # Extract all EICs for this file using batch processing and vectorized operations
-            eic_batch, skipped_count = _extract_all_eics_for_file(
-                cdf_data, compounds, mass_tol, rt_window, progress_cb, done, total_work
-            )
-            done += len(
-                compounds
-            )  # Update progress counter for all processed compounds
+            try:
+                # Extract all EICs for this file using batch processing and vectorized operations
+                eic_batch, skipped_count = _extract_all_eics_for_file(
+                    cdf_data, compounds, mass_tol, rt_window, progress_cb, done, total_work
+                )
+                done += len(
+                    compounds
+                )  # Update progress counter for all processed compounds
 
-            # Database transaction: Process all data for current file in single connection
-            with get_connection() as conn:
                 # Register sample in database (idempotent operation)
                 conn.execute(
                     "INSERT OR IGNORE INTO samples "
@@ -465,10 +406,10 @@ def import_eics(
                 # Extract and store Total Ion Chromatogram data
                 tic_times, tic_intensities = _extract_tic_from_cdf(cdf_data)
                 if len(tic_times) > 0:
-                    if store_tic_data(
-                        cdf_data.sample_name, tic_times, tic_intensities, conn
-                    ):
-                        tic_count += 1
+                    _store_tic_data_with_conn(
+                        conn, cdf_data.sample_name, tic_times, tic_intensities
+                    )
+                    tic_count += 1
 
                 # Extract and store mass spectrum data at compound retention times
                 compound_retention_times = [
@@ -478,11 +419,13 @@ def import_eics(
                     cdf_data, compound_retention_times
                 )
                 if ms_data_points:
-                    if store_ms_data_batch(cdf_data.sample_name, ms_data_points, conn):
-                        ms_count += 1
-                        total_ms_peaks += sum(
-                            len(mz_vals) for _, mz_vals, _ in ms_data_points
-                        )
+                    _store_ms_data_batch_with_conn(
+                        conn, cdf_data.sample_name, ms_data_points
+                    )
+                    ms_count += 1
+                    total_ms_peaks += sum(
+                        len(mz_vals) for _, mz_vals, _ in ms_data_points
+                    )
 
                 # Batch database insert for all EICs from this file
                 # Uses executemany() for efficient database operations
@@ -500,10 +443,10 @@ def import_eics(
                     )
                     inserted += len(eic_batch)
 
-        finally:
-            # CDF files can be 500MB-2GB each. The arrays hold no reference cycles,
-            # so dropping the last reference frees them without a gc.collect().
-            del cdf_data
+            finally:
+                # CDF files can be 500MB-2GB each. The arrays hold no reference cycles,
+                # so dropping the last reference frees them without a gc.collect().
+                del cdf_data
 
     # Report additional data storage statistics
     if tic_count > 0 or ms_count > 0:
@@ -756,8 +699,8 @@ def regenerate_compound_eics(
                     (
                         sample_name,
                         compound_name,
-                        _compress(eic.time),
-                        _compress(eic.intensity),
+                        _compress_array(eic.time),
+                        _compress_array(eic.intensity),
                         tr_windows[sample_name],
                         retention_times[sample_name],
                     ),

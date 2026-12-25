@@ -9,7 +9,7 @@ import pytest
 from PySide6.QtWidgets import QLineEdit
 
 from manic.io.compound_reader import read_compound_with_session
-from manic.io.eic_importer import _compress, regenerate_compound_eics
+from manic.io.eic_importer import _compress_array, regenerate_compound_eics
 from manic.models import database
 from manic.models.session_activity import PendingRegeneration, SessionActivityService
 from manic.processors.chromatographic_peak_deconvolution import deconvolve_eic
@@ -240,8 +240,8 @@ def _two_samples_with_different_offsets(qapp):
                 "rt_window, extraction_rt) VALUES (?, 'A', ?, ?, 1.0, 5.0)",
                 (
                     sample_name,
-                    _compress(time_axis),
-                    _compress(_gaussian(time_axis, 5.0, 0.03, 1e5)),
+                    _compress_array(time_axis),
+                    _compress_array(_gaussian(time_axis, 5.0, 0.03, 1e5)),
                 ),
             )
     SessionActivityService.update_session_data("A", ["S1"], 5.0, 0.1, 0.1)
@@ -342,8 +342,8 @@ def _seed_eic_db(db_path: Path, sample_files: dict[str, Path]):
                 (
                     sample_name,
                     "Glucose",
-                    _compress(time_axis),
-                    _compress(intensity),
+                    _compress_array(time_axis),
+                    _compress_array(intensity),
                     0.2,
                 ),
             )
@@ -985,14 +985,11 @@ class TestRegenerationCompletion:
                 sample_names=("s1",),
                 regenerated_sample_names=("s1",),
             ),
-            populate_tr_window_field=lambda *_args: calls.append("window"),
             discard_pending_display_window=lambda: None,
         )
         graph_view = SimpleNamespace(
             get_current_compound=lambda: "Glucose",
-            get_selected_samples=lambda: ["s1"],
             get_current_samples=lambda: ["s1"],
-            refresh_plots_with_session_data=lambda *_args, **_kwargs: calls.append("plots"),
         )
         messages = []
         window = SimpleNamespace(
@@ -1000,10 +997,7 @@ class TestRegenerationCompletion:
             graph_view=graph_view,
             _active_regen_display_window=None,
             _validation_provider=None,
-            min_peak_height_ratio=0,
-            _peak_verdicts=lambda *_args: {},
-            _identity_snapshot=lambda *_args: (None, None),
-            _refresh_mode_charts=lambda *_args, **_kwargs: calls.append("charts"),
+            _replot=lambda *args: calls.append(args),
             _create_message_box=lambda *args: messages.append(args)
             or SimpleNamespace(exec=lambda: None),
             statusBar=lambda: status_bar,
@@ -1011,7 +1005,7 @@ class TestRegenerationCompletion:
 
         MainWindow._regeneration_completed(window, 1)
 
-        assert calls == ["window", "plots", "charts"]
+        assert calls == [("Glucose", ["s1"])]
         # Routine success is a toast with the count, not a dialog.
         assert messages == []
         assert status_bar.findChild(QLabel, "toastLabel").full_text() == "Regenerated 1 EIC"
@@ -1031,13 +1025,10 @@ class TestRegenerationCompletion:
             graph_view=SimpleNamespace(
                 get_current_compound=lambda: "Glucose",
                 get_current_samples=lambda: ["s1"],
-                refresh_plots_with_session_data=_refresh_fails,
             ),
             _active_regen_display_window=None,
             _validation_provider=None,
-            min_peak_height_ratio=0,
-            _peak_verdicts=lambda *_args: {},
-            _identity_snapshot=lambda *_args: (None, None),
+            _replot=_refresh_fails,
             _create_message_box=lambda *args: messages.append(args)
             or SimpleNamespace(exec=lambda: None),
         )

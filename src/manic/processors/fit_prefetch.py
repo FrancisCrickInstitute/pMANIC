@@ -1,9 +1,9 @@
 """Run a render's missing curve fits on worker processes before the GUI needs them.
 
 A render first runs with the fit caches in probe mode, which records the key of
-every fit it would compute and skips it. The missing fits then run in parallel
-on a pool of spawn workers, and the results seed the caches, so the real render
-reads every fit from memory. Workers run the same fit function on the same
+every fit it would compute and skips it. The missing fits run in parallel on a
+pool of spawn workers from the first sample on, and the results seed the caches,
+so the real render reads every fit from memory. Workers run the same fit function on the same
 bytes, so the fitted models are identical to computing them in the GUI thread.
 """
 
@@ -12,13 +12,13 @@ from __future__ import annotations
 import logging
 import os
 import threading
-from collections.abc import Callable
-from concurrent.futures import Future, ProcessPoolExecutor
+from collections.abc import Callable, Iterator
+from concurrent.futures import BrokenExecutor, CancelledError, Future, ProcessPoolExecutor
 from multiprocessing import get_context, parent_process
 
-from manic.io.compound_reader import read_compound_with_session, read_compounds_with_session
+from manic.io.compound_reader import read_compounds_with_session
 from manic.processors import chromatographic_peak_deconvolution as deconv
-from manic.processors.display_deconvolution import plot_display
+from manic.processors.display_deconvolution import PlotDisplay, plot_display
 from manic.processors.eic_processing import get_eics_for_compound
 
 logger = logging.getLogger(__name__)
@@ -35,22 +35,31 @@ _pool: ProcessPoolExecutor | None = None
 _pool_lock = threading.Lock()
 _bg_lock = threading.Lock()
 _bg_futures: dict[tuple, Future] = {}
+_bg_compound: str | None = None  # the compound the queued look-ahead fits belong to
+FITS_PER_TASK = 6
 
 
-def _compute(key: tuple) -> tuple[bool, object]:
+def _compute(key: tuple, context: tuple | None = None) -> tuple[bool, object]:
     name, *args = key
+    deconv._local_fit_context.entry = context  # The seeds the probe found, not found again.
     try:
         return True, _FITS[name](*args)
     except Exception:
         # The GUI thread repeats this fit, so it raises and handles it as before.
         return False, None
+    finally:
+        deconv._local_fit_context.entry = None
+
+
+def _compute_batch(fits: tuple[tuple, ...]) -> list[tuple[bool, object]]:
+    return [_compute(key, context) for key, context in fits]
 
 
 def _noop() -> None:
     return None
 
 
-def _exit_with_parent() -> None:
+def _start_worker() -> None:
     """Runs in each worker: a crashed or force-quit app must not leave its workers behind."""
 
     def wait() -> None:
@@ -58,9 +67,14 @@ def _exit_with_parent() -> None:
         os._exit(0)
 
     threading.Thread(target=wait, daemon=True).start()
+    # The fit code imports SciPy on first use, which the first plot would wait for.
+    from scipy import optimize, signal, special  # noqa: F401
 
 
 def pool_worker_count() -> int:
+    # A container or a job scheduler may allow fewer cores than the machine has.
+    if hasattr(os, "sched_getaffinity"):
+        return min(len(os.sched_getaffinity(0)), 8)
     return min(os.cpu_count() or 1, 8)
 
 
@@ -73,7 +87,7 @@ def start_pool() -> ProcessPoolExecutor:
             _pool = ProcessPoolExecutor(
                 max_workers=workers,
                 mp_context=get_context("spawn"),
-                initializer=_exit_with_parent,
+                initializer=_start_worker,
             )
             for _ in range(workers):
                 _pool.submit(_noop)
@@ -136,96 +150,96 @@ def cancel_background_prefetch(keep_keys: set[tuple] | None = None) -> None:
                     _bg_futures.pop(key, None)
 
 
-def _probe_missing_keys(render: Callable[[], object]) -> list[tuple]:
-    deconv._probe.keys = []
+def _probe(render: Callable[[], object]) -> tuple[object, dict[tuple, tuple | None]]:
+    """What ``render`` returns with the fits cached so far, and the keys of those it lacks,
+    each with its seeds."""
+    keys = deconv._probe.keys = {}
     try:
-        render()
-    except Exception:
-        return []
-    finally:
-        missing = list(dict.fromkeys(deconv._probe.keys))
-        deconv._probe.keys = None
-    return missing
-
-
-def prefetch_fits(render: Callable[[], object]) -> None:
-    """Compute in parallel every fit ``render`` would compute one at a time."""
-    missing = _probe_missing_keys(render)
-    if not missing:
-        return
-
-    needed = set(missing)
-    cancel_background_prefetch(keep_keys=needed)
-
-    inflight: dict[tuple, Future] = {}
-    to_submit: list[tuple] = []
-    with _bg_lock:
-        for key in missing:
-            fut = _bg_futures.get(key)
-            if fut is not None and not fut.cancelled():
-                inflight[key] = fut
-            else:
-                to_submit.append(key)
-
-    if len(to_submit) < 2 and not inflight:
-        return
-
-    pool = None
-    computed: dict[tuple, tuple[bool, object]] = {}
-    if to_submit:
-        try:
-            pool = start_pool()
-            workers = pool_worker_count()
-            chunksize = max(1, min(16, len(to_submit) // max(1, workers * 2)))
-            results = list(pool.map(_compute, to_submit, chunksize=chunksize))
-            for key, res in zip(to_submit, results):
-                computed[key] = res
-        except Exception:
-            # The render computes the fits itself, so a broken pool only costs time.
-            logger.warning("Parallel fit prefetch failed; fitting in-process", exc_info=True)
-            if pool is not None:
-                reset_pool(pool)
-            return
-
-    for key, fut in inflight.items():
-        try:
-            computed[key] = fut.result()
-        except Exception:
-            pass
-
-    with deconv._prefetched_lock:
-        for key, (ok, fitted) in computed.items():
-            if ok:
-                deconv._prefetched[key] = fitted
-
-
-def prefetch_display_fits(
-    compound_name: str,
-    samples: list[str],
-    *,
-    use_corrected: bool,
-    eics=None,
-) -> None:
-    """Prefetch the fits behind a compound's tile grid.
-
-    Peak verdicts, identity checks, and side charts fit the same windows, so
-    they read these fits from the cache too.
-    """
-    try:
-        if eics is None:
-            eics = get_eics_for_compound(compound_name, samples)
-        compounds = [
-            read_compound_with_session(eic.compound_name, eic.sample_name) for eic in eics
-        ]
+        return render(), keys
     except Exception:
         # Only a speed-up: the real render meets the same error and reports it.
-        return
-    prefetch_fits(
-        lambda: [
-            plot_display(eic.time, eic.intensity, compound, use_corrected=use_corrected)
-            for eic, compound in zip(eics, compounds)
-        ]
-    )
+        return None, {}
+    finally:
+        deconv._probe.keys = None
+
+
+def stream_displays(eics, compounds, *, use_corrected: bool) -> Iterator[PlotDisplay]:
+    """Yield each sample's display in order, while the workers fit the samples after it."""
+
+    def display(eic, compound) -> PlotDisplay:
+        return plot_display(eic.time, eic.intensity, compound, use_corrected=use_corrected)
+
+    pairs = list(zip(eics, compounds))
+    if pairs and _bg_compound != pairs[0][0].compound_name:
+        cancel_background_prefetch()
+    running: dict[tuple, tuple[Future, int | None]] = {}
+    waiting: dict[tuple, tuple | None] = {}
+    pool = None
+
+    def submit() -> None:
+        nonlocal pool
+        try:
+            pool = start_pool()
+            batch = pool.submit(_compute_batch, tuple(waiting.items()))
+        except Exception as error:
+            batch = Future()
+            batch.set_exception(error)
+        running.update((key, (batch, index)) for index, key in enumerate(waiting))
+        waiting.clear()
+
+    def drop_queued() -> None:
+        for future, index in running.values():
+            if index is not None:
+                future.cancel()
+        running.clear()
+
+    probed = []
+    for eic, compound in pairs:
+        shown, missing = _probe(lambda: display(eic, compound))
+        probed.append((shown, missing))
+        for key in missing:
+            if key in running or key in waiting:
+                continue
+            with _bg_lock:
+                queued = _bg_futures.get(key)
+            if queued is not None and not queued.cancelled():
+                running[key] = (queued, None)
+                continue
+            waiting[key] = missing[key]
+            if len(waiting) == FITS_PER_TASK:
+                submit()
+    cancel_background_prefetch(keep_keys=set(running))
+    # One fit alone is not worth a trip to a worker; its display computes it.
+    if len(waiting) > 1 or (waiting and running):
+        submit()
+
+    try:
+        for (eic, compound), (shown, missing) in zip(pairs, probed):
+            for key in missing:
+                if key not in running:
+                    continue
+                # Once, even when samples share a fit: the first display caches it.
+                future, index = running.pop(key)
+                try:
+                    result = future.result()
+                except CancelledError:
+                    continue  # An export cancels the look-ahead; the display fits it.
+                except Exception as error:
+                    # The displays compute the fits themselves, so this only costs time.
+                    logger.warning("Parallel fits failed; fitting in-process", exc_info=True)
+                    broken = pool or _pool  # Every fit may be a look-ahead one.
+                    if isinstance(error, BrokenExecutor) and broken is not None:
+                        reset_pool(broken)
+                    drop_queued()
+                    break
+                ok, fitted = result if index is None else result[index]
+                if ok:
+                    with deconv._prefetched_lock:
+                        deconv._prefetched[key] = fitted
+            yield display(eic, compound) if missing or shown is None else shown
+    finally:
+        # A plot that failed partway must not leave its fits queued ahead of the next.
+        drop_queued()
 
 
 def prefetch_display_fits_async(
@@ -249,7 +263,7 @@ def prefetch_display_fits_async(
         ]
     except Exception:
         return
-    missing = _probe_missing_keys(
+    _shown, missing = _probe(
         lambda: [
             plot_display(eic.time, eic.intensity, compound, use_corrected=use_corrected)
             for eic, compound in pairs
@@ -257,6 +271,8 @@ def prefetch_display_fits_async(
     )
     if len(missing) < 2:
         return
+    global _bg_compound
+    _bg_compound = compound_name
     pool = None
     submitted: list[tuple[tuple, Future]] = []
     try:
@@ -265,7 +281,7 @@ def prefetch_display_fits_async(
             for key in missing:
                 if key in _bg_futures:
                     continue
-                fut = pool.submit(_compute, key)
+                fut = pool.submit(_compute, key, missing[key])
                 _bg_futures[key] = fut
                 submitted.append((key, fut))
     except Exception:

@@ -11,11 +11,13 @@ from matplotlib.backend_bases import _Mode
 from matplotlib.backends.backend_qt5agg import NavigationToolbar2QT as NavigationToolbar
 from matplotlib.colors import to_hex, to_rgba, to_rgba_array
 from matplotlib.figure import Figure
+from matplotlib.ticker import FormatStrFormatter, ScalarFormatter
 from matplotlib.transforms import offset_copy
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QMenu, QToolButton, QVBoxLayout, QWidget
 
 from manic.ui import theme
+from manic.ui.chart_style import scale_text
 from manic.ui.icon_button import segmented
 from manic.ui.theme import COLORS
 
@@ -60,10 +62,37 @@ matplotlib.rcParams.update(
         "font.sans-serif": ["Helvetica Neue", "Helvetica", "Segoe UI", "DejaVu Sans"],
         "axes.titleweight": "semibold",
         "legend.framealpha": 0.92,
-        # Axis multiplier reads "×10⁶", as on the grid tiles, not "1e6".
-        "axes.formatter.use_mathtext": True,
     }
 )
+
+
+class _TickFormatter(ScalarFormatter):
+    """The axis multiplier reads "×10⁶", as on the grid tiles, not "1e6".
+
+    Plain text: matplotlib parses maths text again for every new canvas size.
+    """
+
+    def get_offset(self):
+        if self.offset or not self.orderOfMagnitude:
+            return super().get_offset()
+        return scale_text(self.orderOfMagnitude) if len(self.locs) else ""
+
+
+class _Canvas(FigureCanvas):
+    """Settles the layout just before a draw, so no draw shows an unsettled one."""
+
+    settle = None
+
+    def draw(self):
+        if self.settle is not None:
+            self.settle()
+        super().draw()
+
+
+class _Navigation(NavigationToolbar):
+    """Matplotlib's pan and zoom; never shown, so it has no buttons or icons to build."""
+
+    toolitems = ()
 
 
 def _apply_theme_rc() -> None:
@@ -248,7 +277,7 @@ class MatplotlibPlotWidget(QWidget):
             facecolor=COLORS["surface"],
             edgecolor=COLORS["surface"],
         )
-        self.canvas = FigureCanvas(self.figure)
+        self.canvas = _Canvas(self.figure)
         theme.style(self.canvas, "background-color: @surface; border: none;")
 
         self.ax = self.figure.add_subplot(111, facecolor=COLORS["surface"])
@@ -259,29 +288,19 @@ class MatplotlibPlotWidget(QWidget):
             bottom=PLOT_MARGIN_BOTTOM,
         )
 
-        self.ax.spines["top"].set_visible(False)
-        self.ax.spines["right"].set_visible(False)
-        self.ax.spines["left"].set_linewidth(PLOT_AXIS_SPINE_WIDTH)
-        self.ax.spines["bottom"].set_linewidth(PLOT_AXIS_SPINE_WIDTH)
-
-        self._set_axes_title(self.title)
-        self.ax.set_xlabel(self.x_label, fontsize=PLOT_LABEL_FONTSIZE)
-        self.ax.set_ylabel(self.y_label, fontsize=PLOT_LABEL_FONTSIZE)
-
-        self.ax.grid(
-            True, color=COLORS["grid_line"], linestyle="-", linewidth=PLOT_GRID_LINEWIDTH
-        )
-        self.ax.tick_params(labelsize=PLOT_TICK_FONTSIZE)
+        self._style_axes()
 
         theme.notifier.changed.connect(self._on_theme_changed)
 
         # Matplotlib's own toolbar drives pan and zoom; a shared
         # CompactNavigationToolbar presses its buttons.
-        self.nav = NavigationToolbar(self.canvas, self)
+        self.nav = _Navigation(self.canvas, self)
         self.nav.setVisible(False)
         self._reset_peak_labels()
         self._legend_entries = None
-        self.canvas.mpl_connect("resize_event", self._fit_margins)
+        self._margins_stale = True
+        self.canvas.settle = self._settle
+        self.canvas.mpl_connect("resize_event", self._refit_margins)
         self.canvas.mpl_connect("draw_event", self._on_draw)
         self.canvas.mpl_connect("button_press_event", self._reset_on_double_click)
         self.canvas.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -291,9 +310,27 @@ class MatplotlibPlotWidget(QWidget):
 
         self.setMinimumHeight(PLOT_MIN_HEIGHT)
 
+    def _style_axes(self) -> None:
+        self._set_axes_title(self.title)
+        self.ax.set_xlabel(self.x_label, fontsize=PLOT_LABEL_FONTSIZE)
+        self.ax.set_ylabel(self.y_label, fontsize=PLOT_LABEL_FONTSIZE)
+        self.ax.xaxis.set_major_formatter(_TickFormatter())
+        self.ax.yaxis.set_major_formatter(_TickFormatter())
+        self.ax.grid(
+            True, color=COLORS["grid_line"], linestyle="-", linewidth=PLOT_GRID_LINEWIDTH
+        )
+        self.ax.tick_params(labelsize=PLOT_TICK_FONTSIZE)
+        self.ax.spines["top"].set_visible(False)
+        self.ax.spines["right"].set_visible(False)
+        self.ax.spines["left"].set_linewidth(PLOT_AXIS_SPINE_WIDTH)
+        self.ax.spines["bottom"].set_linewidth(PLOT_AXIS_SPINE_WIDTH)
+
     def clear_plot(self):
         """Clear all data from the plot."""
-        self.ax.clear()
+        # Zooming an empty chart fixes its limits, so that needs a clear too.
+        if self.ax.has_data() or not (self.ax.get_autoscalex_on() and self.ax.get_autoscaley_on()):
+            self.ax.clear()
+        self._margins_stale = True
         self.data_lines = []
         self.ax.set_facecolor(COLORS["surface"])
         self._reset_peak_labels()
@@ -302,18 +339,7 @@ class MatplotlibPlotWidget(QWidget):
         self._last_stem_data = None
         if self.full_scan_button is not None:
             self.full_scan_button.hide()
-        self._set_axes_title(self.title)
-        self.ax.set_xlabel(self.x_label, fontsize=PLOT_LABEL_FONTSIZE)
-        self.ax.set_ylabel(self.y_label, fontsize=PLOT_LABEL_FONTSIZE)
-        self.ax.grid(
-            True, color=COLORS["grid_line"], linestyle="-", linewidth=PLOT_GRID_LINEWIDTH
-        )
-        self.ax.tick_params(labelsize=PLOT_TICK_FONTSIZE)
-
-        self.ax.spines["top"].set_visible(False)
-        self.ax.spines["right"].set_visible(False)
-        self.ax.spines["left"].set_linewidth(PLOT_AXIS_SPINE_WIDTH)
-        self.ax.spines["bottom"].set_linewidth(PLOT_AXIS_SPINE_WIDTH)
+        self._style_axes()
         # Defer rendering until data is loaded
 
     def plot_line(
@@ -368,9 +394,6 @@ class MatplotlibPlotWidget(QWidget):
                 linestyle=style,
                 label=name if name else None,
             )[0]
-
-            self.ax.relim()
-            self.ax.autoscale_view()
 
             if np.max(np.abs(y_data)) > SCIENTIFIC_NOTATION_THRESHOLD:
                 self.ax.ticklabel_format(axis="y", style="scientific", scilimits=(0, 0))
@@ -615,7 +638,24 @@ class MatplotlibPlotWidget(QWidget):
             pad = _points(LEGEND_LIFT_PX + legend_px + 10)
         self.ax.set_title(title, loc="left", fontsize=PLOT_TITLE_FONTSIZE, pad=pad)
 
-    def _fit_margins(self, _event=None) -> None:
+    def _refit_margins(self, _event=None) -> None:
+        self._margins_stale = True
+
+    def _settle(self) -> None:
+        """Margins and peak labels for the draw about to happen."""
+        if self.ax is None:  # a draw queued before cleanup() lands after it
+            return
+        if self._margins_stale:
+            self._margins_stale = False
+            self._fit_margins()
+        if self._peak_labels:
+            # Raising the top moves the labels, which can ask for a little more.
+            for _ in range(5):
+                if not self._make_label_headroom():
+                    break
+            self._declutter_peak_labels()
+
+    def _fit_margins(self) -> None:
         """Fixed pixel margins, so axes line up across plots of any width.
 
         A legend gets its own rows between the title and the axes.
@@ -789,18 +829,8 @@ class MatplotlibPlotWidget(QWidget):
             self._cluster = (label, bracket)
 
     def _on_draw(self, _event=None) -> None:
-        if self.ax is None:  # a draw queued before cleanup() lands after it
-            return
-        if self.full_scan_button is not None:
+        if self.ax is not None and self.full_scan_button is not None:
             self._place_full_scan_button()
-        if not self._peak_labels:
-            return
-        before = [label.get_visible() for label in self._all_peak_labels()]
-        refit = self._make_label_headroom()
-        self._declutter_peak_labels()
-        if refit or before != [label.get_visible() for label in self._all_peak_labels()]:
-            # Settles in one more draw: the same layout gives the same answer.
-            self.canvas.draw_idle()
 
     def _make_label_headroom(self) -> bool:
         """While the stems are fitted, raise the top until each label in view fits under it.
@@ -878,12 +908,9 @@ class MatplotlibPlotWidget(QWidget):
 
     def finalize_plot(self):
         """Finalize plot after all data is added - single draw call for speed."""
-        self.ax.grid(True, color=COLORS["grid_line"], linestyle="-", linewidth=PLOT_GRID_LINEWIDTH)
-        self._fit_margins()
+        self._refit_margins()
 
         if "time" in self.x_label.lower() or "min" in self.x_label.lower():
-            from matplotlib.ticker import FormatStrFormatter
-
             self.ax.xaxis.set_major_formatter(FormatStrFormatter("%.2f"))
 
         # Deferred, so it merges with the redraw the canvas needs once the

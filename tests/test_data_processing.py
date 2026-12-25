@@ -4,6 +4,8 @@ Combines tests for EIC extraction, processing, correction management,
 and data flow through the application.
 """
 
+import dataclasses
+
 import numpy as np
 import pytest
 from types import SimpleNamespace
@@ -14,8 +16,11 @@ from manic.io.cdf_data_extractor import (
     ensure_ms_data_for_time,
 )
 from manic.io.cdf_reader import CdfFileData
-from manic.io.eic_importer import _extract_eic_optimized
-from manic.processors.eic_calculator import extract_eic
+from manic.processors.eic_calculator import (
+    _extract_eic_with_times,
+    extract_eic,
+    nominal_masses,
+)
 from manic.processors.integration import calculate_peak_areas
 import manic.processors.eic_processing as eic_processing
 
@@ -165,7 +170,7 @@ def test_optimized_extraction_matches_canonical_path(label_atoms, target_mzs):
     }
 
     canonical = extract_eic(**kwargs)
-    optimized = _extract_eic_optimized(
+    optimized = _extract_eic_with_times(
         "TestCmp",
         1.2,
         100.0,
@@ -175,6 +180,7 @@ def test_optimized_extraction_matches_canonical_path(label_atoms, target_mzs):
         0.5,
         label_atoms,
         target_mzs,
+        nominal_masses(cdf.mass, 0.2),
     )
 
     assert np.array_equal(optimized.time, canonical.time)
@@ -341,3 +347,15 @@ def test_a_masked_scan_index_extracts_the_same_eic_as_a_plain_one():
     np.testing.assert_array_equal(eic.intensity, expected.intensity)
     np.testing.assert_array_equal(eic.time, expected.time)
     assert eic.intensity.sum() > 0
+
+
+@pytest.mark.parametrize("masked", [False, True])
+def test_extract_eic_refuses_a_scan_index_that_goes_back(masked):
+    cdf = make_cdf()
+    index = cdf.scan_index[::-1].copy()
+    if masked:
+        index = np.ma.array(index, mask=True)
+    cdf = dataclasses.replace(cdf, scan_index=index)
+
+    with pytest.raises(ValueError):
+        extract_eic("Cmp", 1.0, 100.0, cdf, rt_window=10)

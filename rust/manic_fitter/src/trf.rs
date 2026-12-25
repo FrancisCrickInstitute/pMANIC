@@ -2,7 +2,7 @@
 //! least-squares solver with `x_scale = "jac"`, `tr_solver = "exact"`, and
 //! default tolerances (`ftol = xtol = gtol = 1e-8`).
 
-use crate::linalg::thin_svd;
+use crate::linalg::{add_scaled, dot_columns, thin_svd};
 use crate::shapes::VarProProblem;
 
 const FTOL: f64 = 1e-8;
@@ -127,15 +127,10 @@ fn cl_scaling_vector(x: &[f64], g: &[f64], lb: &[f64], ub: &[f64]) -> (Vec<f64>,
     (v, dv)
 }
 
-fn compute_grad(j_mat: &[f64], f: &[f64], m: usize, n: usize) -> Vec<f64> {
+/// `J^T f` for the column-major `j_mat`.
+fn compute_grad(j_mat: &[f64], f: &[f64], n: usize) -> Vec<f64> {
     let mut g = vec![0.0; n];
-    for i in 0..m {
-        let fi = f[i];
-        let row = &j_mat[i * n..(i + 1) * n];
-        for c in 0..n {
-            g[c] += row[c] * fi;
-        }
-    }
+    dot_columns(f, j_mat, f.len(), &mut g);
     g
 }
 
@@ -145,15 +140,8 @@ fn compute_jac_scale(
     n: usize,
     scale_inv_old: Option<&[f64]>,
 ) -> (Vec<f64>, Vec<f64>) {
-    let mut scale_inv = vec![0.0; n];
-    for i in 0..m {
-        let row = &j_mat[i * n..(i + 1) * n];
-        for c in 0..n {
-            scale_inv[c] += row[c] * row[c];
-        }
-    }
+    let mut scale_inv: Vec<f64> = j_mat.chunks_exact(m).map(norm2).collect();
     for c in 0..n {
-        scale_inv[c] = scale_inv[c].sqrt();
         match scale_inv_old {
             None => {
                 if scale_inv[c] == 0.0 {
@@ -171,21 +159,17 @@ fn compute_jac_scale(
     (scale, scale_inv)
 }
 
-fn matvec(j_mat: &[f64], s: &[f64], m: usize, n: usize) -> Vec<f64> {
+/// `J s` for the column-major `j_mat` with `m` rows.
+fn matvec(j_mat: &[f64], s: &[f64], m: usize) -> Vec<f64> {
     let mut out = vec![0.0; m];
-    for i in 0..m {
-        let row = &j_mat[i * n..(i + 1) * n];
-        let mut acc = 0.0;
-        for c in 0..n {
-            acc += row[c] * s[c];
-        }
-        out[i] = acc;
+    for (col, &sc) in j_mat.chunks_exact(m).zip(s) {
+        add_scaled(&mut out, sc, col);
     }
     out
 }
 
 fn evaluate_quadratic(j_mat: &[f64], g: &[f64], s: &[f64], diag: &[f64], m: usize, n: usize) -> f64 {
-    let js = matvec(j_mat, s, m, n);
+    let js = matvec(j_mat, s, m);
     let mut q = dot(&js, &js);
     for i in 0..n {
         q += s[i] * diag[i] * s[i];
@@ -202,7 +186,7 @@ fn build_quadratic_1d(
     m: usize,
     n: usize,
 ) -> (f64, f64, f64) {
-    let v = matvec(j_mat, s, m, n);
+    let v = matvec(j_mat, s, m);
     let mut a = dot(&v, &v);
     for i in 0..n {
         a += s[i] * diag[i] * s[i];
@@ -211,7 +195,7 @@ fn build_quadratic_1d(
     let mut b = dot(g, s);
     let mut c = 0.0;
     if let Some(s0_vec) = s0 {
-        let u = matvec(j_mat, s0_vec, m, n);
+        let u = matvec(j_mat, s0_vec, m);
         b += dot(&u, &v);
         c = 0.5 * dot(&u, &u) + dot(g, s0_vec);
         for i in 0..n {
@@ -300,7 +284,7 @@ fn solve_lsq_trust_region(
     m: usize,
     uf: &[f64],
     s: &[f64],
-    v: &[f64], // n x n row-major
+    v: &[f64], // n x n column-major
     delta: f64,
     initial_alpha: f64,
 ) -> (Vec<f64>, f64) {
@@ -321,7 +305,7 @@ fn solve_lsq_trust_region(
         for i in 0..n {
             coeffs[i] = -uf[i] / s[i];
         }
-        let p = matvec(v, &coeffs, n, n);
+        let p = matvec(v, &coeffs, n);
         if norm2(&p) <= delta {
             return (p, 0.0);
         }
@@ -379,7 +363,7 @@ fn solve_lsq_trust_region(
     for i in 0..n {
         coeffs[i] = -suf[i] / (s[i] * s[i] + alpha);
     }
-    let mut p = matvec(v, &coeffs, n, n);
+    let mut p = matvec(v, &coeffs, n);
     let pn = norm2(&p);
     // Avoid 0/0 if suf is identically zero at a stationary point.
     if pn > 0.0 {
@@ -567,7 +551,7 @@ pub fn solve_trf_bounds(
     }
 
     let mut cost = 0.5 * dot(&f, &f);
-    let mut g = compute_grad(&j_mat, &f, m, n);
+    let mut g = compute_grad(&j_mat, &f, n);
     let (mut scale, mut scale_inv) = compute_jac_scale(&j_mat, m, n, None);
 
     let (mut v0, dv0) = cl_scaling_vector(&x, &g, lb, ub);
@@ -586,8 +570,7 @@ pub fn solve_trf_bounds(
         delta = 1.0;
     }
 
-    let mut f_augmented = vec![0.0; m + n];
-    let mut j_augmented = vec![0.0; (m + n) * n];
+    let mut j_h = vec![0.0; m * n];
     let mut alpha = 0.0f64;
     let mut termination_status: Option<i32> = None;
 
@@ -617,38 +600,18 @@ pub fn solve_trf_bounds(
         let diag_h: Vec<f64> = (0..n).map(|i| g[i] * dv[i] * scale[i]).collect();
         let g_h: Vec<f64> = (0..n).map(|i| d[i] * g[i]).collect();
 
-        f_augmented[..m].copy_from_slice(&f);
-        for val in &mut f_augmented[m..] {
-            *val = 0.0;
-        }
-        for i in 0..m {
-            let src = &j_mat[i * n..(i + 1) * n];
-            let dst = &mut j_augmented[i * n..(i + 1) * n];
-            for c in 0..n {
-                dst[c] = src[c] * d[c];
+        for ((dst, src), &dc) in j_h.chunks_exact_mut(m).zip(j_mat.chunks_exact(m)).zip(&d) {
+            for (h, &j) in dst.iter_mut().zip(src) {
+                *h = j * dc;
             }
         }
-        for r in 0..n {
-            let dst = &mut j_augmented[(m + r) * n..(m + r + 1) * n];
-            for val in dst.iter_mut() {
-                *val = 0.0;
-            }
-            dst[r] = diag_h[r].sqrt();
-        }
+        let root_diag: Vec<f64> = diag_h.iter().map(|v| v.sqrt()).collect();
 
-        let (u_mat, s_vals, v_mat) = thin_svd(&j_augmented, m + n, n)?;
-        // uf = U^T f_augmented (length n; f_augmented[m..] is zero so only sum 0..m).
+        let (u_mat, s_vals, v_mat) = thin_svd(&j_h, &root_diag, m, n)?;
         let mut uf = vec![0.0; n];
-        for i in 0..m {
-            let fi = f_augmented[i];
-            let u_row = &u_mat[i * n..(i + 1) * n];
-            for c in 0..n {
-                uf[c] += u_row[c] * fi;
-            }
-        }
+        dot_columns(&f, &u_mat, m, &mut uf);
 
         let theta = 0.995f64.max(1.0 - g_norm);
-        let j_h = &j_augmented[..m * n];
 
         let mut actual_reduction = -1.0f64;
         let mut x_new = Vec::new();
@@ -661,7 +624,7 @@ pub fn solve_trf_bounds(
             let p: Vec<f64> = (0..n).map(|i| d[i] * p_h[i]).collect();
 
             let (step, step_h, predicted_reduction) = select_step(
-                &x, j_h, &diag_h, &g_h, p, p_h, &d, delta, lb, ub, theta, m, n,
+                &x, &j_h, &diag_h, &g_h, p, p_h, &d, delta, lb, ub, theta, m, n,
             )?;
 
             let x_trial: Vec<f64> = (0..n).map(|i| x[i] + step[i]).collect();
@@ -710,7 +673,7 @@ pub fn solve_trf_bounds(
             if !j_mat.iter().all(|v| v.is_finite()) {
                 return None;
             }
-            g = compute_grad(&j_mat, &f, m, n);
+            g = compute_grad(&j_mat, &f, n);
             let (new_scale, new_scale_inv) = compute_jac_scale(&j_mat, m, n, Some(&scale_inv));
             scale = new_scale;
             scale_inv = new_scale_inv;

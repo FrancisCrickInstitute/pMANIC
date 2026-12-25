@@ -1,9 +1,72 @@
 //! Small dense linear algebra routines for variable projection and TRF.
 //!
-//! Matrices are stored row-major: element `(i, j)` of an `(m, n)` matrix is at
-//! `i * n + j`. Dimensions here are small (`dim <= 6` for Gram systems,
+//! Linear systems are row-major. The SVD and its helpers are column-major, so their
+//! loops run along contiguous columns. Dimensions here are small (`dim <= 6` for Gram systems,
 //! `n <= 15` for Jacobian SVDs), so simple allocation-light routines are fast
 //! and exact.
+
+/// Dot product of `v` with the first `v.len()` rows of each column of `cols`, whose
+/// columns start `m` apart.
+///
+/// Up to four sums run side by side, because one ordered sum waits on every
+/// addition. Each still adds its rows in order, as a plain loop would.
+#[inline(always)]
+pub fn dot_columns(v: &[f64], cols: &[f64], m: usize, out: &mut [f64]) {
+    for (cols, out) in cols.chunks(4 * m).zip(out.chunks_mut(4)) {
+        match out.len() {
+            1 => dot_block::<1>(v, cols, m, out),
+            2 => dot_block::<2>(v, cols, m, out),
+            3 => dot_block::<3>(v, cols, m, out),
+            _ => dot_block::<4>(v, cols, m, out),
+        }
+    }
+}
+
+#[inline(always)]
+fn dot_block<const N: usize>(v: &[f64], cols: &[f64], m: usize, out: &mut [f64]) {
+    let rows = v.len();
+    let cols: [&[f64]; N] = std::array::from_fn(|j| &cols[j * m..j * m + rows]);
+    let mut acc = [0.0; N];
+    for i in 0..rows {
+        for j in 0..N {
+            acc[j] += v[i] * cols[j][i];
+        }
+    }
+    out.copy_from_slice(&acc);
+}
+
+/// `y += a x`.
+#[inline(always)]
+pub fn add_scaled(y: &mut [f64], a: f64, x: &[f64]) {
+    for (yi, xi) in y.iter_mut().zip(x) {
+        *yi += a * xi;
+    }
+}
+
+/// Apply `H = I - tau v v^T` to the first `v.len()` rows of each column of `cols`, whose
+/// columns start `m` apart.
+#[inline(always)]
+fn reflect_columns(v: &[f64], tau: f64, cols: &mut [f64], m: usize, dots: &mut [f64]) {
+    let dots = &mut dots[..cols.len().div_ceil(m)];
+    dot_columns(v, cols, m, dots);
+    for (col, dot) in cols.chunks_mut(m).zip(dots) {
+        let scale = tau * *dot;
+        add_scaled(col, -scale, v);
+    }
+}
+
+/// Columns `p < q` of a column-major matrix with `n` rows.
+fn column_pair(cols: &mut [f64], p: usize, q: usize, n: usize) -> (&mut [f64], &mut [f64]) {
+    let (left, right) = cols.split_at_mut(q * n);
+    (&mut left[p * n..(p + 1) * n], &mut right[..n])
+}
+
+#[inline(always)]
+fn rotate(p: &mut [f64], q: &mut [f64], c: f64, s: f64) {
+    for (x, y) in p.iter_mut().zip(q) {
+        (*x, *y) = (c * *x - s * *y, s * *x + c * *y);
+    }
+}
 
 /// Solve `A X = B` in place using Gaussian elimination with partial pivoting.
 ///
@@ -42,11 +105,8 @@ pub fn solve_linear_system(a: &mut [f64], b: &mut [f64], dim: usize, nrhs: usize
             for j in (k + 1)..dim {
                 a[i * dim + j] -= factor * a[k * dim + j];
             }
-            let row_i = i * nrhs;
-            let row_k = k * nrhs;
-            for j in 0..nrhs {
-                b[row_i + j] -= factor * b[row_k + j];
-            }
+            let (above, below) = b.split_at_mut(i * nrhs);
+            add_scaled(&mut below[..nrhs], -factor, &above[k * nrhs..(k + 1) * nrhs]);
         }
     }
 
@@ -56,45 +116,70 @@ pub fn solve_linear_system(a: &mut [f64], b: &mut [f64], dim: usize, nrhs: usize
         if !diag.is_finite() || diag == 0.0 {
             return false;
         }
-        let row_k = k * nrhs;
-        for j in 0..nrhs {
-            let mut sum = b[row_k + j];
-            for col in (k + 1)..dim {
-                sum -= a[k * dim + col] * b[col * nrhs + j];
-            }
-            b[row_k + j] = sum / diag;
+        let (above, below) = b.split_at_mut((k + 1) * nrhs);
+        let row_k = &mut above[k * nrhs..];
+        for (col, solved) in ((k + 1)..dim).zip(below.chunks_exact(nrhs)) {
+            add_scaled(row_k, -a[k * dim + col], solved);
+        }
+        for v in row_k {
+            *v /= diag;
         }
     }
     true
 }
 
-/// Thin SVD `A = U diag(s) V^T` for `m x n` row-major `A` with `m >= n`.
+/// Thin SVD `U diag(s) V^T` of the column-major `rows x n` matrix `a` stacked on
+/// `diag(diag)`, or of `a` alone when `diag` is empty.
 ///
 /// Uses Householder QR (`A = Q R`) followed by one-sided Jacobi SVD on the
 /// tiny `n x n` upper-triangular factor `R`. Returns `(U, s, V)` where:
-/// - `U` is `m x n` row-major with orthonormal columns,
+/// - `U` is `rows x n` column-major, the rows of `a` only,
 /// - `s` is length `n` sorted in descending order (`s[0] >= ... >= s[n-1] >= 0`),
-/// - `V` is `n x n` row-major (NOT transposed, matching `V = VT.T` in SciPy's TRF).
-pub fn thin_svd(a: &[f64], m: usize, n: usize) -> Option<(Vec<f64>, Vec<f64>, Vec<f64>)> {
+/// - `V` is `n x n` column-major (NOT transposed, matching `V = VT.T` in SciPy's TRF).
+///
+/// Compiled twice, and the AVX2 copy runs where the processor has it. AVX2 only widens the
+/// loops. It brings no fused multiply-add, so every bit is the same.
+pub fn thin_svd(a: &[f64], diag: &[f64], rows: usize, n: usize) -> Option<(Vec<f64>, Vec<f64>, Vec<f64>)> {
+    #[cfg(target_arch = "x86_64")]
+    {
+        #[target_feature(enable = "avx2")]
+        unsafe fn wide(a: &[f64], diag: &[f64], rows: usize, n: usize) -> Option<(Vec<f64>, Vec<f64>, Vec<f64>)> {
+            thin_svd_body(a, diag, rows, n)
+        }
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: the processor has just reported AVX2.
+            return unsafe { wide(a, diag, rows, n) };
+        }
+    }
+    thin_svd_body(a, diag, rows, n)
+}
+
+#[inline(always)]
+fn thin_svd_body(a: &[f64], diag: &[f64], rows: usize, n: usize) -> Option<(Vec<f64>, Vec<f64>, Vec<f64>)> {
+    let m = rows + diag.len();
     if n == 0 || m < n {
         return None;
     }
 
-    // Step 1: Householder QR factorization of A (m x n).
-    // Store working matrix column-major `qr_cols[col][row]` for cache-friendly inner loops.
+    // Step 1: Householder QR factorization of the stacked matrix (m x n), column-major.
     let mut qr = vec![0.0; m * n];
-    for i in 0..m {
-        for j in 0..n {
-            qr[j * m + i] = a[i * n + j];
+    for j in 0..n {
+        qr[j * m..j * m + rows].copy_from_slice(&a[j * rows..(j + 1) * rows]);
+        if !diag.is_empty() {
+            qr[j * m + rows + j] = diag[j];
         }
     }
+    // Row k + 1 of the diagonal block and those below it are still zero when column k is
+    // reduced, so H_k only touches rows k..end(k).
+    let end = |k: usize| if diag.is_empty() { m } else { rows + k + 1 };
     let mut taus = vec![0.0; n];
+    let mut dots = vec![0.0; n];
     let mut r_mat = vec![0.0; n * n]; // row-major n x n
 
     for k in 0..n {
-        let col = &mut qr[k * m..(k + 1) * m];
+        let col = &mut qr[k * m + k..k * m + end(k)];
         let mut norm_sq = 0.0;
-        for &v in &col[k..m] {
+        for &v in col.iter() {
             norm_sq += v * v;
         }
         let norm = norm_sq.sqrt();
@@ -109,35 +194,27 @@ pub fn thin_svd(a: &[f64], m: usize, n: usize) -> Option<(Vec<f64>, Vec<f64>, Ve
             }
             continue;
         }
-        let x0 = col[k];
+        let x0 = col[0];
         let alpha = if x0 >= 0.0 { -norm } else { norm };
         let v0 = x0 - alpha;
         // Scale Householder vector v so v[0] = 1.
         let mut v_tail_sq = 0.0;
-        for val in &mut col[(k + 1)..m] {
+        for val in &mut col[1..] {
             *val /= v0;
             v_tail_sq += (*val) * (*val);
         }
-        col[k] = 1.0;
+        col[0] = 1.0;
         let tau = 2.0 / (1.0 + v_tail_sq);
         taus[k] = tau;
         r_mat[k * n + k] = alpha;
 
         // Apply H_k = I - tau v v^T to remaining columns j = k+1 .. n.
         let (left, right) = qr.split_at_mut((k + 1) * m);
-        let v_col = &left[k * m..(k + 1) * m];
+        if k + 1 < n {
+            reflect_columns(&left[k * m + k..k * m + end(k)], tau, &mut right[k..], m, &mut dots);
+        }
         for j in (k + 1)..n {
-            let target = &mut right[(j - k - 1) * m..(j - k) * m];
-            let mut dot = target[k];
-            for i in (k + 1)..m {
-                dot += v_col[i] * target[i];
-            }
-            let scale = tau * dot;
-            target[k] -= scale;
-            for i in (k + 1)..m {
-                target[i] -= scale * v_col[i];
-            }
-            r_mat[k * n + j] = target[k];
+            r_mat[k * n + j] = right[(j - k - 1) * m + k];
         }
     }
 
@@ -151,19 +228,8 @@ pub fn thin_svd(a: &[f64], m: usize, n: usize) -> Option<(Vec<f64>, Vec<f64>, Ve
         if tau == 0.0 {
             continue;
         }
-        let v_col = &qr[k * m..(k + 1) * m];
-        for j in k..n {
-            let qj = &mut q_cols[j * m..(j + 1) * m];
-            let mut dot = qj[k];
-            for i in (k + 1)..m {
-                dot += v_col[i] * qj[i];
-            }
-            let scale = tau * dot;
-            qj[k] -= scale;
-            for i in (k + 1)..m {
-                qj[i] -= scale * v_col[i];
-            }
-        }
+        let v = &qr[k * m + k..k * m + end(k)];
+        reflect_columns(v, tau, &mut q_cols[k * m + k..], m, &mut dots);
     }
 
     // Step 2: One-sided Jacobi SVD on R (n x n).
@@ -191,11 +257,8 @@ pub fn thin_svd(a: &[f64], m: usize, n: usize) -> Option<(Vec<f64>, Vec<f64>, Ve
                 let mut a_pp = 0.0;
                 let mut a_qq = 0.0;
                 let mut a_pq = 0.0;
-                let p_off = p * n;
-                let q_off = q * n;
-                for i in 0..n {
-                    let wp = w_cols[p_off + i];
-                    let wq = w_cols[q_off + i];
+                let (wp_col, wq_col) = column_pair(&mut w_cols, p, q, n);
+                for (&wp, &wq) in wp_col.iter().zip(wq_col.iter()) {
                     a_pp += wp * wp;
                     a_qq += wq * wq;
                     a_pq += wp * wq;
@@ -213,17 +276,9 @@ pub fn thin_svd(a: &[f64], m: usize, n: usize) -> Option<(Vec<f64>, Vec<f64>, Ve
                 let c = 1.0 / (1.0 + t * t).sqrt();
                 let s_rot = c * t;
 
-                for i in 0..n {
-                    let wp = w_cols[p_off + i];
-                    let wq = w_cols[q_off + i];
-                    w_cols[p_off + i] = c * wp - s_rot * wq;
-                    w_cols[q_off + i] = s_rot * wp + c * wq;
-
-                    let vp = v_cols[p_off + i];
-                    let vq = v_cols[q_off + i];
-                    v_cols[p_off + i] = c * vp - s_rot * vq;
-                    v_cols[q_off + i] = s_rot * vp + c * vq;
-                }
+                rotate(wp_col, wq_col, c, s_rot);
+                let (vp_col, vq_col) = column_pair(&mut v_cols, p, q, n);
+                rotate(vp_col, vq_col, c, s_rot);
             }
         }
         if converged {
@@ -266,19 +321,19 @@ pub fn thin_svd(a: &[f64], m: usize, n: usize) -> Option<(Vec<f64>, Vec<f64>, Ve
 
     let mut s_sorted = vec![0.0; n];
     let mut u_r_cols = vec![0.0; n * n];
-    let mut v_row_major = vec![0.0; n * n];
+    let mut v_sorted = vec![0.0; n * n];
     for (new_j, &old_j) in order.iter().enumerate() {
         s_sorted[new_j] = s_vals[old_j];
         for i in 0..n {
             u_r_cols[new_j * n + i] = w_cols[old_j * n + i];
-            v_row_major[i * n + new_j] = v_cols[old_j * n + i];
+            v_sorted[new_j * n + i] = v_cols[old_j * n + i];
         }
     }
 
     // Zero singular values leave their U_R column zero; solve_lsq_trust_region
     // multiplies uf[j] by s[j] = 0 so null-space U columns never enter the step.
-    // Multiply U = Q * U_R (m x n, returned row-major).
-    let mut u_row_major = vec![0.0; m * n];
+    // Multiply U = Q * U_R, for the rows of `a`.
+    let mut u_cols = vec![0.0; rows * n];
     for j in 0..n {
         let ur_col = &u_r_cols[j * n..(j + 1) * n];
         for k in 0..n {
@@ -286,19 +341,22 @@ pub fn thin_svd(a: &[f64], m: usize, n: usize) -> Option<(Vec<f64>, Vec<f64>, Ve
             if coef == 0.0 {
                 continue;
             }
-            let q_col = &q_cols[k * m..(k + 1) * m];
-            for i in 0..m {
-                u_row_major[i * n + j] += q_col[i] * coef;
-            }
+            let q_col = &q_cols[k * m..k * m + rows];
+            add_scaled(&mut u_cols[j * rows..(j + 1) * rows], coef, q_col);
         }
     }
 
-    Some((u_row_major, s_sorted, v_row_major))
+    Some((u_cols, s_sorted, v_sorted))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The transpose of a row-major `m x n` matrix, so its column-major form.
+    fn columns(a: &[f64], m: usize, n: usize) -> Vec<f64> {
+        (0..m * n).map(|i| a[(i % m) * n + i / m]).collect()
+    }
 
     #[test]
     fn solve_3x3_system() {
@@ -322,14 +380,14 @@ mod tests {
             -1.0, 3.0, 2.0,
             0.5, -2.0, 4.0,
         ];
-        let (u, s, v) = thin_svd(&a, m, n).expect("svd");
+        let (u, s, v) = thin_svd(&columns(&a, m, n), &[], m, n).expect("svd");
         assert!(s[0] >= s[1] && s[1] >= s[2] && s[2] > 0.0);
         // Reconstruct U diag(s) V^T and compare with A.
         for i in 0..m {
             for j in 0..n {
                 let mut acc = 0.0;
                 for k in 0..n {
-                    acc += u[i * n + k] * s[k] * v[j * n + k];
+                    acc += u[k * m + i] * s[k] * v[k * n + j];
                 }
                 assert!((acc - a[i * n + j]).abs() < 1e-12);
             }
@@ -341,13 +399,13 @@ mod tests {
             7.0, 8.0, 15.0,
             2.0, 1.0, 3.0,
         ];
-        let (u2, s2, v2) = thin_svd(&rank_def, 4, 3).expect("rank-def svd");
+        let (u2, s2, v2) = thin_svd(&columns(&rank_def, 4, 3), &[], 4, 3).expect("rank-def svd");
         assert!(s2[2] < 1e-12);
         for i in 0..4 {
             for j in 0..3 {
                 let mut acc = 0.0;
                 for k in 0..3 {
-                    acc += u2[i * 3 + k] * s2[k] * v2[j * 3 + k];
+                    acc += u2[k * 4 + i] * s2[k] * v2[k * 3 + j];
                 }
                 assert!((acc - rank_def[i * 3 + j]).abs() < 1e-12);
             }
@@ -358,12 +416,12 @@ mod tests {
     fn thin_svd_handles_zero_leading_and_middle_columns() {
         // Zero leading column: [[0, 1], [0, 0], [0, 0]]
         let a = vec![0.0, 1.0, 0.0, 0.0, 0.0, 0.0];
-        let (u, s, v) = thin_svd(&a, 3, 2).expect("zero leading col");
+        let (u, s, v) = thin_svd(&columns(&a, 3, 2), &[], 3, 2).expect("zero leading col");
         assert!((s[0] - 1.0).abs() < 1e-12);
         assert!(s[1].abs() < 1e-12);
         for i in 0..3 {
             for j in 0..2 {
-                let acc: f64 = (0..2).map(|k| u[i * 2 + k] * s[k] * v[j * 2 + k]).sum();
+                let acc: f64 = (0..2).map(|k| u[k * 3 + i] * s[k] * v[k * 2 + j]).sum();
                 assert!((acc - a[i * 2 + j]).abs() < 1e-12);
             }
         }
@@ -375,13 +433,45 @@ mod tests {
             4.0, 0.0, -1.0,
             2.0, 0.0, 5.0,
         ];
-        let (u2, s2, v2) = thin_svd(&b, 4, 3).expect("zero middle col");
+        let (u2, s2, v2) = thin_svd(&columns(&b, 4, 3), &[], 4, 3).expect("zero middle col");
         assert!(s2[2].abs() < 1e-12);
         for i in 0..4 {
             for j in 0..3 {
-                let acc: f64 = (0..3).map(|k| u2[i * 3 + k] * s2[k] * v2[j * 3 + k]).sum();
+                let acc: f64 = (0..3).map(|k| u2[k * 4 + i] * s2[k] * v2[k * 3 + j]).sum();
                 assert!((acc - b[i * 3 + j]).abs() < 1e-12);
             }
         }
+    }
+
+    #[test]
+    fn thin_svd_of_a_stacked_diagonal_matches_the_full_matrix_bit_for_bit() {
+        let (rows, n) = (7, 6);
+        let mut a: Vec<f64> = (0..rows * n).map(|i| ((i * i + 3) as f64 * 0.7).sin()).collect();
+        a[2 * rows..3 * rows].fill(0.0);
+        let diag = [0.3, 0.0, 0.0, -0.0, 1.7, 0.9];
+        let mut full = Vec::new();
+        for j in 0..n {
+            full.extend_from_slice(&a[j * rows..(j + 1) * rows]);
+            full.extend((0..n).map(|r| if r == j { diag[j] } else { 0.0 }));
+        }
+        let (u, s, v) = thin_svd(&a, &diag, rows, n).expect("stacked");
+        let (u_full, s_full, v_full) = thin_svd(&full, &[], rows + n, n).expect("full");
+        let bits = |x: &[f64]| x.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+        assert_eq!((bits(&s), bits(&v)), (bits(&s_full), bits(&v_full)));
+        for j in 0..n {
+            let from = j * (rows + n);
+            assert_eq!(bits(&u[j * rows..(j + 1) * rows]), bits(&u_full[from..from + rows]));
+        }
+    }
+
+    #[test]
+    fn thin_svd_gives_the_same_bits_with_and_without_avx2() {
+        let (rows, n) = (53, 5);
+        let a: Vec<f64> = (0..rows * n).map(|i| ((i * i + 3) as f64 * 0.7).sin()).collect();
+        let diag = [0.3, 0.0, 1.7, 0.2, 0.9];
+        let bits = |x: Vec<f64>| x.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+        let (u, s, v) = thin_svd(&a, &diag, rows, n).expect("dispatched");
+        let (u_plain, s_plain, v_plain) = thin_svd_body(&a, &diag, rows, n).expect("plain");
+        assert_eq!((bits(u), bits(s), bits(v)), (bits(u_plain), bits(s_plain), bits(v_plain)));
     }
 }

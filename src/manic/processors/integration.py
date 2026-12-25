@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import logging
 from typing import List, Optional, Tuple
 
@@ -28,6 +29,16 @@ def _resolve_channel_count(
     if getattr(intensity_data, "ndim", 1) > 1:
         return max(1, int(intensity_data.shape[0]))
     return max(1, (label_atoms or 0) + 1)
+
+
+@functools.lru_cache(maxsize=8192)
+def _edge_lines(x_bytes: bytes, y_bytes: bytes) -> np.ndarray:
+    """Slopes and intercepts through each trace's edge points; integration and drawing share them."""
+    x_points = np.frombuffer(x_bytes, dtype=np.float64)
+    y_points = np.frombuffer(y_bytes, dtype=np.float64).reshape(-1, x_points.size)
+    coeffs = np.polyfit(x_points, y_points.T, 1)
+    coeffs.flags.writeable = False
+    return coeffs
 
 
 def _fit_baseline_coefficients(
@@ -70,11 +81,10 @@ def _fit_baseline_coefficients(
     x_points = np.concatenate([td[left_idx], td[right_idx]])
     y_left = idata[:, left_idx]
     y_right = idata[:, right_idx]
-    y_points = np.concatenate([y_left, y_right], axis=1).T  # Shape: (2*n, traces)
+    y_points = np.concatenate([y_left, y_right], axis=1)
 
     try:
-        coeffs = np.polyfit(x_points, y_points, 1)
-        slopes, intercepts = coeffs[0], coeffs[1]
+        slopes, intercepts = _edge_lines(x_points.tobytes(), y_points.tobytes())
         return slopes, intercepts
     except Exception as e:
         logger.warning(f"Failed to fit baseline: {e}")

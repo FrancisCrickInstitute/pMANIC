@@ -68,6 +68,30 @@ the compound name. Each JSON also records the hostname and CPU.
 
 The plot stages drive the real `MainWindow` on Qt's offscreen platform, so no window appears.
 
+## Quality scorecard
+
+`scripts/quality_eval.py` measures what the timings alone do not show. It runs one job
+at a time and writes one JSON file. It refuses to run without the Rust fitter.
+
+```bash
+uv run python scripts/quality_eval.py --out .benchmarks/quality-new.json
+uv run python scripts/quality_eval.py --only M9 --out .benchmarks/quality-new.json   # one measure
+```
+
+| Measure | What it covers | Target |
+| --- | --- | --- |
+| M1 | Median time of every bench stage over 3 rounds; `plot_next` is the mean over its compounds | 45% mean gain over a baseline (`--baseline`), no stage more than 10% slower |
+| M2 | Slowest `plot_next` compound; longest freeze of the window while browsing | both under 500 ms |
+| M3 | Import, first plot and export at 30, 100 and 150 samples | 150 samples within 1.15 times linear from 30 and from 100, peak memory under 2.5 GiB |
+| M7 | Random edits: grid, charts, workbook and replayed session agree | 0 faults |
+| M8 | Damaged CDF files, lists, sessions and 4.x inputs | 0 faults |
+| M9 | Crashes and failed writes during import, review, session and export | 0 faults |
+| M10 | Layout problems in the UI tour at three screen sizes, light and dark; controls the keyboard cannot reach | 0 faults |
+
+The checks live in `bench/quality/`. `pytest bench` does not collect them. The scorecard
+lists every fault it found under `found`. The generated 100 and 150 sample studies stay in
+`testdata/quality/`.
+
 ## Performance history
 
 `bench/history.tsv` is the permanent, tracked record: one row per stage per

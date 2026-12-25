@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import zlib
 from concurrent.futures import Future
+from concurrent.futures.process import BrokenProcessPool
 
 import numpy as np
 import pytest
@@ -278,9 +279,9 @@ def test_background_lookahead_prefetch_does_not_deadlock_on_immediate_or_cancell
     _time, samples = _seed_unlabelled_db(n_samples=2)
 
     class ImmediatePool:
-        def submit(self, fn, key):
+        def submit(self, fn, *args):
             fut = Future()
-            fut.set_result(fn(key))
+            fut.set_result(fn(*args))
             return fut
 
     monkeypatch.setattr(fit_prefetch, "start_pool", lambda: ImmediatePool())
@@ -294,7 +295,7 @@ def test_background_lookahead_prefetch_does_not_deadlock_on_immediate_or_cancell
     deconv._fit_single_component_model_cached.cache_clear()
 
     class PendingPool:
-        def submit(self, fn, key):
+        def submit(self, fn, *args):
             return Future()
 
     monkeypatch.setattr(fit_prefetch, "start_pool", lambda: PendingPool())
@@ -316,3 +317,52 @@ def test_reset_pool_shuts_down_broken_pool(monkeypatch):
     fit_prefetch.reset_pool(fake)
     assert fit_prefetch._pool is None
     assert calls == [(False, True)]
+
+
+def _displays(samples):
+    eics = get_eics_for_compound("Target", samples)
+    compounds = [read_compound_with_session("Target", eic.sample_name) for eic in eics]
+    return fit_prefetch.stream_displays(eics, compounds, use_corrected=False)
+
+
+def test_streamed_displays_survive_a_lost_worker_and_cancel_what_a_failed_plot_queued(monkeypatch):
+    _time, samples = _seed_unlabelled_db(n_samples=3)
+    submitted: list[Future] = []
+    resets = []
+
+    class Pool:
+        def __init__(self, run):
+            self.run = run
+
+        def submit(self, fn, fits):
+            future = Future()
+            submitted.append(future)
+            self.run(future, fn, fits)
+            return future
+
+    def stream(run):
+        deconv._fit_single_component_model_cached.cache_clear()
+        deconv._fit_joint_component_model_cached.cache_clear()
+        fit_prefetch.cancel_background_prefetch()
+        fit_prefetch.discard_prefetched()
+        submitted.clear()
+        monkeypatch.setattr(fit_prefetch, "start_pool", lambda: Pool(run))
+        return _displays(samples)
+
+    monkeypatch.setattr(fit_prefetch, "reset_pool", resets.append)
+    healthy = list(stream(lambda future, fn, fits: future.set_result(fn(fits))))
+    assert submitted and not resets
+    lost = list(stream(lambda future, fn, fits: future.set_exception(BrokenProcessPool())))
+    assert len(resets) == 1
+    assert [d.intensity.tobytes() for d in lost] == [d.intensity.tobytes() for d in healthy]
+    assert [d.baseline_intensity().tobytes() for d in lost] == [
+        d.baseline_intensity().tobytes() for d in healthy
+    ]
+
+    monkeypatch.setattr(fit_prefetch, "FITS_PER_TASK", 1)
+    abandoned = stream(
+        lambda future, fn, fits: future.set_result(fn(fits)) if len(submitted) <= 3 else None
+    )
+    next(abandoned)
+    abandoned.close()
+    assert len(submitted) > 3 and all(future.done() for future in submitted)

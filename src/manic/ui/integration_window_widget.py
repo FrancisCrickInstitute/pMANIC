@@ -24,7 +24,11 @@ from manic.constants import (
     minimum_display_rt_window,
     minimum_extract_rt_window,
 )
-from manic.io.compound_reader import read_compound, read_compound_with_session
+from manic.io.compound_reader import (
+    compound_reads_cached,
+    read_compound,
+    read_compound_with_session,
+)
 from manic.io.eic_importer import samples_needing_reextraction
 from manic.models.analysis import AnalysisMode
 from manic.models.session_activity import PendingRegeneration, SessionActivityService
@@ -632,14 +636,13 @@ class IntegrationWindow(QWidget):
             rt_times = []
             loffsets = []
             roffsets = []
-            tr_windows = []
 
-            for sample_name in sample_names:
-                compound_data = read_compound_with_session(compound_name, sample_name)
-                rt_times.append(compound_data.retention_time)
-                loffsets.append(compound_data.loffset)
-                roffsets.append(compound_data.roffset)
-                tr_windows.append(getattr(compound_data, "tr_window", 0.2))
+            with compound_reads_cached(compound_name, sample_names):
+                for sample_name in sample_names:
+                    compound_data = read_compound_with_session(compound_name, sample_name)
+                    rt_times.append(compound_data.retention_time)
+                    loffsets.append(compound_data.loffset)
+                    roffsets.append(compound_data.roffset)
 
             # The tR window is left out: it changes only with the compound.
             field_values = {

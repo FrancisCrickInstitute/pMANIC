@@ -8,18 +8,14 @@ by maintaining the primacy of raw data while preserving analytical workflows.
 
 import json
 import logging
+import math
+import sqlite3
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Dict, Iterable, Optional
 
-from manic.models.database import (
-    get_connection,
-    restore_compounds,
-    restore_samples,
-    soft_delete_compound,
-    soft_delete_sample,
-)
+from manic.models.database import get_connection
 from manic.models.peak_review import get_peak_reviews
 from manic.models.sample_fit_type import get_sample_fit_types
 from manic.models.sample_note import MAX_NOTE_CHARS, get_sample_notes
@@ -29,6 +25,7 @@ from manic.processors.chromatographic_peak_deconvolution import (
     normalize_noise_gate,
     normalize_stringency,
 )
+from manic.utils.atomic_write import atomic_write
 from manic.validation.peak_verdict import PeakReview
 from manic.__version__ import __version__, APP_NAME
 from manic.models.analysis import AnalysisMode
@@ -360,7 +357,7 @@ def export_session_method(
         }
 
         # Write to JSON file
-        with open(json_path, "w", encoding="utf-8") as f:
+        with atomic_write(json_path) as partial, open(partial, "w", encoding="utf-8") as f:
             json.dump(method_data, f, indent=2, ensure_ascii=False)
 
         # Generate human-readable changelog
@@ -432,51 +429,24 @@ def import_session_overrides(
             "deleted_samples" in method_data
         )
 
-        if has_deletion_data:
-            # Sync compound deleted state with import
-            compounds_to_restore = [c["compound_name"] for c in compounds if not c.get("deleted", 0)]
-            compounds_to_delete = [c["compound_name"] for c in compounds if c.get("deleted", 0)]
-
-            if compounds_to_restore:
-                restored = restore_compounds(compounds_to_restore)
-                if restored:
-                    logger.info(f"Restored {restored} previously deleted compound(s)")
-
-            for name in compounds_to_delete:
-                soft_delete_compound(name)
-
-            # Sync sample deleted state with import
-            deleted_samples_in_import = set(method_data.get("deleted_samples", []))
-            active_samples_in_import = {o["sample_name"] for o in session_overrides}
-
-            samples_to_restore = list(active_samples_in_import - deleted_samples_in_import)
-            if samples_to_restore:
-                restored = restore_samples(samples_to_restore)
-                if restored:
-                    logger.info(f"Restored {restored} previously deleted sample(s)")
-
-            for name in deleted_samples_in_import:
-                soft_delete_sample(name)
-
-        # Apply per-compound analytical method settings (deconvolution + baseline)
-        # when the file provides them. Older method files omit these keys, so we
-        # only update the columns actually present - this keeps import backward
-        # compatible with files exported before these settings existed.
-        _apply_compound_method_settings(compounds)
-        _apply_compound_ions(compounds)
-
-        _import_peak_reviews(method_data)
-        _import_sample_fit_types(method_data)
-        _import_sample_notes(method_data)
-
-        if not session_overrides:
-            logger.info("No session overrides to import")
-            return True, has_deletion_data
+        _check_values(method_data)
 
         applied_count = 0
         skipped_count = 0
 
+        # One transaction, so an import that fails leaves the open session as it was.
         with get_connection() as conn:
+            if has_deletion_data:
+                _sync_deletions(conn, compounds, method_data, session_overrides)
+
+            # Older method files omit these keys, so only what the file holds is updated.
+            _apply_compound_method_settings(conn, compounds)
+            _apply_compound_ions(conn, compounds)
+
+            _import_peak_reviews(conn, method_data)
+            _import_sample_fit_types(conn, method_data)
+            _import_sample_notes(conn, method_data)
+
             for override in session_overrides:
                 # Check if both compound and sample exist
                 compound_exists = conn.execute(
@@ -522,98 +492,142 @@ def import_session_overrides(
         return False, False
 
 
-def _import_peak_reviews(method_data: dict) -> None:
+def _check_values(method_data: dict) -> None:
+    """Refuse a file holding a value the app itself could not have saved."""
+
+    def check(item: dict, allowed, *keys: str) -> None:
+        for key in keys:
+            value = item.get(key)
+            # An empty value means the default, as in the database.
+            if value is not None and not (
+                isinstance(value, (int, float))
+                and not isinstance(value, bool)
+                and math.isfinite(value)
+                and allowed(value)
+            ):
+                where = " in ".join(str(item[k]) for k in ("compound_name", "sample_name") if k in item)
+                raise ValueError(f"{key} is {value!r}" + (f" for {where}" if where else ""))
+
+    for key in ("compounds", "session_overrides", "deleted_samples"):
+        if not isinstance(method_data.get(key, []), list):
+            raise ValueError(f"{key} is not a list")
+    for window in method_data.get("session_overrides", []):
+        if not {"retention_time", "loffset", "roffset"} <= window.keys():
+            raise ValueError(f"the peak window of {window.get('compound_name')} is incomplete")
+        check(window, lambda v: v > 0, "retention_time")
+        check(window, lambda v: v >= 0, "loffset", "roffset")
+    for compound in method_data.get("compounds", []):
+        check(compound, lambda v: v >= 0, "rt_tolerance", "amount_in_std_mix", "int_std_amount")
+        for ion in compound.get("ions") or []:
+            check(ion, lambda v: v > 0, "mz")
+            check(ion, lambda v: v >= 0, "expected_ratio", "ratio_tolerance")
+
+
+def _sync_deletions(
+    conn: sqlite3.Connection, compounds: list, method_data: dict, session_overrides: list
+) -> None:
+    """Match the deleted state of the file's compounds and samples."""
+    conn.executemany(
+        "UPDATE compounds SET deleted = ? WHERE compound_name = ?",
+        [(1 if c.get("deleted", 0) else 0, c["compound_name"]) for c in compounds],
+    )
+    deleted = set(method_data.get("deleted_samples", []))
+    active = {o["sample_name"] for o in session_overrides} - deleted
+    conn.executemany(
+        "UPDATE samples SET deleted = ? WHERE sample_name = ?",
+        [(0, name) for name in active] + [(1, name) for name in deleted],
+    )
+
+
+def _import_peak_reviews(conn: sqlite3.Connection, method_data: dict) -> None:
     if "peak_reviews" not in method_data:
         return
 
-    with get_connection() as conn:
-        conn.execute("DELETE FROM peak_review")
-        for item in method_data["peak_reviews"] or []:
-            known = conn.execute(
-                """
-                SELECT 1 FROM compounds c, samples s
-                WHERE c.compound_name = ? AND s.sample_name = ?
-                """,
-                (item["compound_name"], item["sample_name"]),
-            ).fetchone()
-            review = item.get("review")
-            if known is None or review not in PeakReview:
-                logger.warning(
-                    "Skipping peak review %r for %s/%s - unknown compound, sample or review",
-                    review,
-                    item["compound_name"],
-                    item["sample_name"],
-                )
-                continue
-            conn.execute(
-                "INSERT INTO peak_review (compound_name, sample_name, review) VALUES (?, ?, ?)",
-                (item["compound_name"], item["sample_name"], review),
+    conn.execute("DELETE FROM peak_review")
+    for item in method_data["peak_reviews"] or []:
+        known = conn.execute(
+            """
+            SELECT 1 FROM compounds c, samples s
+            WHERE c.compound_name = ? AND s.sample_name = ?
+            """,
+            (item["compound_name"], item["sample_name"]),
+        ).fetchone()
+        review = item.get("review")
+        if known is None or review not in PeakReview:
+            logger.warning(
+                "Skipping peak review %r for %s/%s - unknown compound, sample or review",
+                review,
+                item["compound_name"],
+                item["sample_name"],
             )
+            continue
+        conn.execute(
+            "INSERT INTO peak_review (compound_name, sample_name, review) VALUES (?, ?, ?)",
+            (item["compound_name"], item["sample_name"], review),
+        )
 
 
-def _import_sample_fit_types(method_data: dict) -> None:
+def _import_sample_fit_types(conn: sqlite3.Connection, method_data: dict) -> None:
     if "sample_fit_types" not in method_data:
         return
 
-    with get_connection() as conn:
-        conn.execute("DELETE FROM sample_fit_type")
-        for item in method_data["sample_fit_types"] or []:
-            known = conn.execute(
-                """
-                SELECT 1 FROM compounds c, samples s
-                WHERE c.compound_name = ? AND s.sample_name = ?
-                """,
-                (item["compound_name"], item["sample_name"]),
-            ).fetchone()
-            fit_type = item.get("fit_type")
-            if known is None or fit_type not in PEAK_SHAPE_FIT_TYPES:
-                logger.warning(
-                    "Skipping sample fit type %r for %s/%s - unknown compound, sample or fit type",
-                    fit_type,
-                    item["compound_name"],
-                    item["sample_name"],
-                )
-                continue
-            conn.execute(
-                """
-                INSERT INTO sample_fit_type (compound_name, sample_name, fit_type)
-                VALUES (?, ?, ?)
-                """,
-                (item["compound_name"], item["sample_name"], fit_type),
+    conn.execute("DELETE FROM sample_fit_type")
+    for item in method_data["sample_fit_types"] or []:
+        known = conn.execute(
+            """
+            SELECT 1 FROM compounds c, samples s
+            WHERE c.compound_name = ? AND s.sample_name = ?
+            """,
+            (item["compound_name"], item["sample_name"]),
+        ).fetchone()
+        fit_type = item.get("fit_type")
+        if known is None or fit_type not in PEAK_SHAPE_FIT_TYPES:
+            logger.warning(
+                "Skipping sample fit type %r for %s/%s - unknown compound, sample or fit type",
+                fit_type,
+                item["compound_name"],
+                item["sample_name"],
             )
+            continue
+        conn.execute(
+            """
+            INSERT INTO sample_fit_type (compound_name, sample_name, fit_type)
+            VALUES (?, ?, ?)
+            """,
+            (item["compound_name"], item["sample_name"], fit_type),
+        )
 
 
-def _import_sample_notes(method_data: dict) -> None:
+def _import_sample_notes(conn: sqlite3.Connection, method_data: dict) -> None:
     # Session files from before notes existed have no key: leave the notes as they are.
     if "sample_notes" not in method_data:
         return
 
-    with get_connection() as conn:
-        conn.execute("DELETE FROM sample_note")
-        for item in method_data["sample_notes"] or []:
-            known = conn.execute(
-                """
-                SELECT 1 FROM compounds c, samples s
-                WHERE c.compound_name = ? AND s.sample_name = ?
-                """,
-                (item["compound_name"], item["sample_name"]),
-            ).fetchone()
-            note = item.get("note")
-            valid = isinstance(note, str) and 0 < len(note.strip()) <= MAX_NOTE_CHARS
-            if known is None or not valid:
-                logger.warning(
-                    "Skipping note for %s/%s - unknown compound or sample, or not a usable note",
-                    item["compound_name"],
-                    item["sample_name"],
-                )
-                continue
-            conn.execute(
-                "INSERT INTO sample_note (compound_name, sample_name, note) VALUES (?, ?, ?)",
-                (item["compound_name"], item["sample_name"], note.strip()),
+    conn.execute("DELETE FROM sample_note")
+    for item in method_data["sample_notes"] or []:
+        known = conn.execute(
+            """
+            SELECT 1 FROM compounds c, samples s
+            WHERE c.compound_name = ? AND s.sample_name = ?
+            """,
+            (item["compound_name"], item["sample_name"]),
+        ).fetchone()
+        note = item.get("note")
+        valid = isinstance(note, str) and 0 < len(note.strip()) <= MAX_NOTE_CHARS
+        if known is None or not valid:
+            logger.warning(
+                "Skipping note for %s/%s - unknown compound or sample, or not a usable note",
+                item["compound_name"],
+                item["sample_name"],
             )
+            continue
+        conn.execute(
+            "INSERT INTO sample_note (compound_name, sample_name, note) VALUES (?, ?, ?)",
+            (item["compound_name"], item["sample_name"], note.strip()),
+        )
 
 
-def _apply_compound_method_settings(compounds: list) -> None:
+def _apply_compound_method_settings(conn: sqlite3.Connection, compounds: list) -> None:
     """Apply per-compound deconvolution/baseline settings from an imported method.
 
     Backward compatible: each setting is only written when the corresponding key
@@ -625,94 +639,92 @@ def _apply_compound_method_settings(compounds: list) -> None:
         return
 
     updated = 0
-    with get_connection() as conn:
-        for compound in compounds:
-            name = compound.get("compound_name")
-            if not name:
-                continue
+    for compound in compounds:
+        name = compound.get("compound_name")
+        if not name:
+            continue
 
-            assignments: list[str] = []
-            values: list[Any] = []
+        assignments: list[str] = []
+        values: list[Any] = []
 
-            if "baseline_correction" in compound:
-                assignments.append("baseline_correction = ?")
-                values.append(1 if compound.get("baseline_correction") else 0)
-            if "rt_tolerance" in compound:
-                assignments.append("rt_tolerance = ?")
-                values.append(compound.get("rt_tolerance"))
-            if "deconvolution_level" in compound:
-                assignments.append("deconvolution_level = ?")
-                values.append(normalize_stringency(compound.get("deconvolution_level")))
-            if "deconvolution_fit_type" in compound:
-                assignments.append("deconvolution_fit_type = ?")
-                values.append(normalize_fit_type(compound.get("deconvolution_fit_type")))
-            if "deconvolution_noise_gate" in compound:
-                assignments.append("deconvolution_noise_gate = ?")
-                values.append(normalize_noise_gate(compound.get("deconvolution_noise_gate")))
-            if "amount_in_std_mix" in compound:
-                assignments.append("amount_in_std_mix = ?")
-                values.append(compound.get("amount_in_std_mix"))
-            if "int_std_amount" in compound:
-                assignments.append("int_std_amount = ?")
-                values.append(compound.get("int_std_amount"))
-            if "mm_files" in compound:
-                assignments.append("mm_files = ?")
-                values.append(compound.get("mm_files"))
+        if "baseline_correction" in compound:
+            assignments.append("baseline_correction = ?")
+            values.append(1 if compound.get("baseline_correction") else 0)
+        if "rt_tolerance" in compound:
+            assignments.append("rt_tolerance = ?")
+            values.append(compound.get("rt_tolerance"))
+        if "deconvolution_level" in compound:
+            assignments.append("deconvolution_level = ?")
+            values.append(normalize_stringency(compound.get("deconvolution_level")))
+        if "deconvolution_fit_type" in compound:
+            assignments.append("deconvolution_fit_type = ?")
+            values.append(normalize_fit_type(compound.get("deconvolution_fit_type")))
+        if "deconvolution_noise_gate" in compound:
+            assignments.append("deconvolution_noise_gate = ?")
+            values.append(normalize_noise_gate(compound.get("deconvolution_noise_gate")))
+        if "amount_in_std_mix" in compound:
+            assignments.append("amount_in_std_mix = ?")
+            values.append(compound.get("amount_in_std_mix"))
+        if "int_std_amount" in compound:
+            assignments.append("int_std_amount = ?")
+            values.append(compound.get("int_std_amount"))
+        if "mm_files" in compound:
+            assignments.append("mm_files = ?")
+            values.append(compound.get("mm_files"))
 
-            if not assignments:
-                continue
+        if not assignments:
+            continue
 
-            values.append(name)
-            cursor = conn.execute(
-                f"UPDATE compounds SET {', '.join(assignments)} "
-                "WHERE compound_name = ?",
-                values,
-            )
-            if cursor.rowcount:
-                updated += 1
+        values.append(name)
+        cursor = conn.execute(
+            f"UPDATE compounds SET {', '.join(assignments)} "
+            "WHERE compound_name = ?",
+            values,
+        )
+        if cursor.rowcount:
+            updated += 1
 
     if updated:
         logger.info(f"Applied analytical method settings to {updated} compound(s)")
 
 
-def _apply_compound_ions(compounds: list) -> None:
+def _apply_compound_ions(conn: sqlite3.Connection, compounds: list) -> None:
     """Restore explicit targeted-ion definitions from a method export."""
 
-    with get_connection() as conn:
-        for compound in compounds:
-            name = compound.get("compound_name")
-            ions = compound.get("ions")
-            if not name or ions is None:
-                continue
-            exists = conn.execute(
-                "SELECT 1 FROM compounds WHERE compound_name = ?",
-                (name,),
-            ).fetchone()
-            if not exists:
-                continue
-            conn.execute(
-                "DELETE FROM compound_ions WHERE compound_name = ?",
-                (name,),
-            )
-            conn.executemany(
-                """
-                INSERT INTO compound_ions
-                    (compound_name, role, ordinal, mz,
-                     expected_ratio, ratio_tolerance)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                [
-                    (
-                        name,
-                        ion["role"],
-                        ion.get("ordinal", 0),
-                        ion["mz"],
-                        ion.get("expected_ratio"),
-                        ion.get("ratio_tolerance"),
-                    )
-                    for ion in ions
-                ],
-            )
+    for compound in compounds:
+        name = compound.get("compound_name")
+        ions = compound.get("ions")
+        if not name or ions is None:
+            continue
+        exists = conn.execute(
+            "SELECT 1 FROM compounds WHERE compound_name = ?",
+            (name,),
+        ).fetchone()
+        if not exists:
+            continue
+        conn.execute(
+            "DELETE FROM compound_ions WHERE compound_name = ?",
+            (name,),
+        )
+        conn.executemany(
+            """
+            INSERT INTO compound_ions
+                (compound_name, role, ordinal, mz,
+                 expected_ratio, ratio_tolerance)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            [
+                (
+                    name,
+                    ion["role"],
+                    ion.get("ordinal", 0),
+                    ion["mz"],
+                    ion.get("expected_ratio"),
+                    ion.get("ratio_tolerance"),
+                )
+                for ion in ions
+            ],
+        )
 
 
 def validate_method_file(
@@ -779,6 +791,7 @@ def validate_method_file(
                     f"Compounds missing required fields: {', '.join(missing_fields)}",
                 )
 
+        _check_values(method_data)
         return True, None
 
     except json.JSONDecodeError as e:

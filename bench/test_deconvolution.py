@@ -6,9 +6,10 @@ import pytest
 from manic.processors.chromatographic_peak_deconvolution import (
     _fit_joint_component_model_cached,
     _fit_single_component_model_cached,
+    _probe,
     deconvolve_channel_matrix,
 )
-from manic.processors.integration import integrate_bundle_areas
+from manic.processors.integration import _edge_lines, integrate_bundle_areas
 
 # Level 4 / balanced gate is the shipped default. Level 7 with the gate off is
 # the most expensive configuration and runs only with --bench-full.
@@ -18,6 +19,8 @@ LEVELS = {"4": ("auto", "balanced"), "7": ("auto", "off")}
 def _clear_fit_caches() -> None:
     _fit_single_component_model_cached.cache_clear()
     _fit_joint_component_model_cached.cache_clear()
+    _edge_lines.cache_clear()
+    _probe.__dict__.pop("windows", None)
 
 
 def _deconvolve_all(corpus, level: str) -> list[list[float]]:

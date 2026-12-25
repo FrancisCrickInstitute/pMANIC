@@ -76,6 +76,8 @@ def _fit_baseline_coefficients(
         coeffs = np.polyfit(x_points, y_points, 1)
         slopes, intercepts = coeffs[0], coeffs[1]
         return slopes, intercepts
+    except MemoryError:
+        raise
     except Exception as e:
         logger.warning(f"Failed to fit baseline: {e}")
         return None

@@ -533,7 +533,7 @@ def _deconvolve_matrix(
                     params,
                     retention_time,
                 )
-        except rust_fitter.RustFitterError:
+        except (rust_fitter.RustFitterError, MemoryError):
             raise
         except Exception:
             fitted = None
@@ -1038,6 +1038,8 @@ def _fit_shape_candidate(
                 x_scale="jac",
                 max_nfev=params.max_nfev,
             )
+        except MemoryError:
+            raise
         except Exception:
             return None
         result_x = result.x
@@ -1293,6 +1295,8 @@ def _estimate_peak_sigma(
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             fwhm_points = float(peak_widths(smoothed, [apex], rel_height=0.5)[0][0])
+    except MemoryError:
+        raise
     except Exception:
         return 0.0
     return fwhm_points * dt / 2.3548 if fwhm_points > 0 else 0.0

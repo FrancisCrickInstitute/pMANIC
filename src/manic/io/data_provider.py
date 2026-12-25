@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import functools
+import hashlib
 import logging
 import threading
 import time
@@ -19,6 +20,7 @@ from manic.validation.peak_verdict import PeakReview, PeakVerdict, resolve_verdi
 from manic.validation.unlabelled_identity import quantifier_apex_time
 from manic.processors import chromatographic_peak_deconvolution as _deconv
 from manic.processors import fit_prefetch as _fit_prefetch
+from manic.processors import rust_fitter
 from manic.processors.chromatographic_peak_deconvolution import (
     chromatographic_peak_deconvolution_enabled,
     deconvolve_channel_matrix,
@@ -45,6 +47,61 @@ _PROCESS_POOL_MIN_TASKS = 64
 # beyond a (per-process) natural-abundance corrector, so a fresh instance is
 # equivalent to the main one for integration purposes.
 _WORKER_PROVIDER: Optional["DataProvider"] = None
+
+# Finished (raw areas, corrected areas, observed RT) of every integration task in
+# this process, least recently used first, so a repeat export refits only what changed.
+# shortcut: holds two full sets of 300 samples x 100 compounds (about 32 MB); a study
+# larger than the limit refits as if nothing was stored, raise it when one appears.
+_MAX_FINISHED_RESULTS = 60_000
+_finished_results: Dict[bytes, tuple] = {}
+_finished_results_lock = threading.Lock()
+
+
+def _result_key(use_legacy: bool, task) -> bytes:
+    """Digest of everything ``_run_integration`` reads for ``task``.
+
+    The whole row goes in, so a setting added to the bulk query reaches the key.
+    """
+    row, y_blob = task
+    settings = {name: value for name, value in row.items() if name != "x_axis"}
+    digest = hashlib.blake2b(digest_size=16)
+    digest.update(
+        repr(
+            (bool(use_legacy), rust_fitter.is_available(), len(row["x_axis"]), settings)
+        ).encode()
+    )
+    digest.update(row["x_axis"])
+    digest.update(y_blob)
+    return digest.digest()
+
+
+def _find_result(use_legacy: bool, task) -> Optional[tuple]:
+    key = _result_key(use_legacy, task)
+    with _finished_results_lock:
+        stored = _finished_results.pop(key, None)
+        if stored is None:
+            return None
+        _finished_results[key] = stored
+    row, _ = task
+    areas, corrected_areas, observed_rt = stored
+    return (
+        row["sample_name"],
+        row["compound_name"],
+        list(areas),
+        list(corrected_areas),
+        observed_rt,
+    )
+
+
+def _store_result(use_legacy: bool, task, result: tuple) -> None:
+    _, _, areas, corrected_areas, observed_rt = result
+    if not corrected_areas:  # a failed integration or correction is tried again
+        return
+    key = _result_key(use_legacy, task)
+    with _finished_results_lock:
+        _finished_results[key] = (tuple(areas), tuple(corrected_areas), observed_rt)
+        if len(_finished_results) > _MAX_FINISHED_RESULTS:
+            del _finished_results[next(iter(_finished_results))]
 
 
 def _row_channel_count(row) -> Optional[int]:
@@ -373,8 +430,9 @@ class DataProvider:
 
             def consume(results) -> None:
                 try:
-                    for item in results:
+                    for task, item in zip(pending_tasks, results):
                         _record_result(item)
+                        _store_result(use_legacy, task, item)
                         if cancel_exc is not None:
                             break
                 finally:
@@ -384,11 +442,28 @@ class DataProvider:
             integration_start = time.perf_counter()
             fit_cache_before = get_deconvolution_fit_cache_info()
 
+            # Take the finished results of earlier exports first.
+            reused_from_cache = 0
+            missing_tasks = []
+            for task in tasks:
+                if cancel_exc is not None:
+                    break
+                stored = _find_result(use_legacy, task)
+                if stored is None:
+                    missing_tasks.append(task)
+                    continue
+                _record_result(stored)
+                reused_from_cache += 1
+                if chromatographic_peak_deconvolution_enabled(
+                    task[0]['deconvolution_level']
+                ):
+                    deconv_task_count -= 1
+            tasks = missing_tasks
+
             # Reuse in-process cached fits built during browsing before sending
             # remaining misses to worker processes. Skip probing on a cold cache.
             pending_tasks = tasks
             pending_deconv_count = deconv_task_count
-            reused_from_cache = 0
             if deconv_task_count > 0 and has_cached_fits():
                 pending_tasks = []
                 pending_deconv_count = 0
@@ -401,6 +476,7 @@ class DataProvider:
                         result = _run_integration(self, use_legacy, task)
                         if not _deconv._probe.keys:
                             _record_result(result)
+                            _store_result(use_legacy, task, result)
                             reused_from_cache += 1
                         else:
                             pending_tasks.append(task)
@@ -495,7 +571,7 @@ class DataProvider:
             total_time,
             len(raw_data),
             len(raw_rows),
-            len(tasks),
+            total,
         )
         logger.info(
             "Bulk export load timing: db_query=%.2fs, task_build=%.2fs, "

@@ -11,7 +11,7 @@ from typing import Optional, Tuple
 import numpy as np
 
 from manic.constants import MS_TIME_TOLERANCE, MS_TIME_REFRESH_THRESHOLD
-from manic.io.cdf_reader import read_cdf_file, CdfFileData
+from manic.io.cdf_reader import _plain
 from manic.io.ms_reader import store_ms_data, read_ms_at_time
 from manic.models.database import get_connection
 from manic.io.ms_reader import MSData
@@ -29,7 +29,7 @@ def extract_ms_on_demand(
     Extract MS data on-demand for a sample at specific retention time.
 
     First checks if MS data already exists in database. If not or force_refresh=True,
-    loads the original CDF file and extracts MS data at the specified retention time.
+    reads the scan nearest the specified retention time from the original CDF file.
 
     Args:
         sample_name: Name of the sample
@@ -61,10 +61,8 @@ def extract_ms_on_demand(
             logger.warning(f"No CDF file path found for sample {sample_name}")
             return None
 
-        # Load CDF file and extract MS at retention time
-        cdf_data = read_cdf_file(cdf_path)
-        mz_values, intensities, actual_time = _extract_ms_at_time_from_cdf_data(
-            cdf_data, retention_time, tolerance
+        mz_values, intensities, actual_time = _read_spectrum(
+            cdf_path, retention_time, tolerance
         )
 
         if len(mz_values) == 0:
@@ -161,48 +159,30 @@ def _get_cdf_path_for_sample(sample_name: str) -> Optional[str]:
         return None
 
 
-def _extract_ms_at_time_from_cdf_data(
-    cdf_data: CdfFileData, target_time: float, tolerance: float = 0.1
+def _read_spectrum(
+    cdf_path: str, target_time: float, tolerance: float
 ) -> Tuple[np.ndarray, np.ndarray, float]:
-    """
-    Extract mass spectrum at specific retention time from CDF data.
+    """Read (mz_values, intensities, actual_time) of the scan nearest target_time.
 
-    Returns:
-        Tuple of (mz_values, intensities, actual_time)
+    The arrays are empty when no scan is within tolerance.
     """
-    try:
-        # Convert scan acquisition time from seconds to minutes for RT comparison
-        scan_times_minutes = cdf_data.scan_time / 60.0
+    # shortcut: opening a file still reads its first 4 MB inside netCDF4, parse the header here if that is slow on a share.
+    # Defer netCDF4/HDF5 shared-library load until a CDF file is actually opened.
+    from netCDF4 import Dataset
 
-        # Find the scan closest to target time
+    with Dataset(cdf_path, "r") as cdf:
+        variables = cdf.variables
+        scan_times_minutes = _plain(variables["scan_acquisition_time"][:]) / 60.0
         time_diffs = np.abs(scan_times_minutes - target_time)
-
         if np.min(time_diffs) > tolerance:
-            # No scan within tolerance
             return np.array([]), np.array([]), target_time
 
-        # Get the closest scan
-        closest_scan_idx = np.argmin(time_diffs)
-        actual_time = scan_times_minutes[closest_scan_idx]
+        scan = np.argmin(time_diffs)
+        start = int(variables["scan_index"][scan])
+        points = slice(start, start + int(variables["point_count"][scan]))
+        mz_values = variables["mass_values"][points]
+        intensities = variables["intensity_values"][points]
 
-        # Extract mass spectrum for this scan
-        # scan_index tells us where each scan starts in the mass/intensity arrays
-        scan_start = cdf_data.scan_index[closest_scan_idx]
-        point_count = cdf_data.point_count[closest_scan_idx]
-        scan_end = scan_start + point_count
-
-        # Extract m/z and intensity values for this scan
-        mz_values = cdf_data.mass[scan_start:scan_end]
-        intensities = cdf_data.intensity[scan_start:scan_end]
-
-        # Filter out zero intensities to save space
-        nonzero_mask = intensities > 0
-        mz_values = mz_values[nonzero_mask]
-        intensities = intensities[nonzero_mask]
-
-        return mz_values, intensities, actual_time
-
-    except Exception as e:
-        logger.error(f"Failed to extract MS at time {target_time}: {e}")
-        return np.array([]), np.array([]), target_time
-
+    # Filter out zero intensities to save space
+    nonzero_mask = intensities > 0
+    return mz_values[nonzero_mask], intensities[nonzero_mask], scan_times_minutes[scan]

@@ -39,17 +39,20 @@ _bg_compound: str | None = None  # the compound the queued look-ahead fits belon
 FITS_PER_TASK = 6
 
 
-def _compute(key: tuple) -> tuple[bool, object]:
+def _compute(key: tuple, context: tuple | None = None) -> tuple[bool, object]:
     name, *args = key
+    deconv._local_fit_context.entry = context  # The seeds the probe found, not found again.
     try:
         return True, _FITS[name](*args)
     except Exception:
         # The GUI thread repeats this fit, so it raises and handles it as before.
         return False, None
+    finally:
+        deconv._local_fit_context.entry = None
 
 
-def _compute_batch(keys: tuple[tuple, ...]) -> list[tuple[bool, object]]:
-    return [_compute(key) for key in keys]
+def _compute_batch(fits: tuple[tuple, ...]) -> list[tuple[bool, object]]:
+    return [_compute(key, context) for key, context in fits]
 
 
 def _noop() -> None:
@@ -147,14 +150,15 @@ def cancel_background_prefetch(keep_keys: set[tuple] | None = None) -> None:
                     _bg_futures.pop(key, None)
 
 
-def _probe(render: Callable[[], object]) -> tuple[object, list[tuple]]:
-    """What ``render`` returns with the fits cached so far, and the keys of those it lacks."""
-    deconv._probe.keys = []
+def _probe(render: Callable[[], object]) -> tuple[object, dict[tuple, tuple | None]]:
+    """What ``render`` returns with the fits cached so far, and the keys of those it lacks,
+    each with its seeds."""
+    keys = deconv._probe.keys = {}
     try:
-        return render(), list(dict.fromkeys(deconv._probe.keys))
+        return render(), keys
     except Exception:
         # Only a speed-up: the real render meets the same error and reports it.
-        return None, []
+        return None, {}
     finally:
         deconv._probe.keys = None
 
@@ -169,14 +173,14 @@ def stream_displays(eics, compounds, *, use_corrected: bool) -> Iterator[PlotDis
     if pairs and _bg_compound != pairs[0][0].compound_name:
         cancel_background_prefetch()
     running: dict[tuple, tuple[Future, int | None]] = {}
-    waiting: list[tuple] = []
+    waiting: dict[tuple, tuple | None] = {}
     pool = None
 
     def submit() -> None:
         nonlocal pool
         try:
             pool = start_pool()
-            batch = pool.submit(_compute_batch, tuple(waiting))
+            batch = pool.submit(_compute_batch, tuple(waiting.items()))
         except Exception as error:
             batch = Future()
             batch.set_exception(error)
@@ -201,7 +205,7 @@ def stream_displays(eics, compounds, *, use_corrected: bool) -> Iterator[PlotDis
             if queued is not None and not queued.cancelled():
                 running[key] = (queued, None)
                 continue
-            waiting.append(key)
+            waiting[key] = missing[key]
             if len(waiting) == FITS_PER_TASK:
                 submit()
     cancel_background_prefetch(keep_keys=set(running))
@@ -277,7 +281,7 @@ def prefetch_display_fits_async(
             for key in missing:
                 if key in _bg_futures:
                     continue
-                fut = pool.submit(_compute, key)
+                fut = pool.submit(_compute, key, missing[key])
                 _bg_futures[key] = fut
                 submitted.append((key, fut))
     except Exception:

@@ -279,9 +279,9 @@ def test_background_lookahead_prefetch_does_not_deadlock_on_immediate_or_cancell
     _time, samples = _seed_unlabelled_db(n_samples=2)
 
     class ImmediatePool:
-        def submit(self, fn, key):
+        def submit(self, fn, *args):
             fut = Future()
-            fut.set_result(fn(key))
+            fut.set_result(fn(*args))
             return fut
 
     monkeypatch.setattr(fit_prefetch, "start_pool", lambda: ImmediatePool())
@@ -295,7 +295,7 @@ def test_background_lookahead_prefetch_does_not_deadlock_on_immediate_or_cancell
     deconv._fit_single_component_model_cached.cache_clear()
 
     class PendingPool:
-        def submit(self, fn, key):
+        def submit(self, fn, *args):
             return Future()
 
     monkeypatch.setattr(fit_prefetch, "start_pool", lambda: PendingPool())

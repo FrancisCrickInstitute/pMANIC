@@ -690,8 +690,9 @@ _prefetched_lock = threading.Lock()
 # Thread-local single-entry hand-off used when background callbacks seed the
 # LRU caches so they cannot race with discard_prefetched() or GUI pops.
 _local_prefetched = threading.local()
-# While this thread's ``keys`` is a list, cache misses record their key there
-# and raise FitMissing. While its ``cached_only`` is true they raise FitNotCached.
+# While this thread's ``keys`` is a dict, cache misses record their key there, with the
+# seeds and smoothed trace in ``_local_fit_context``, and raise FitMissing. While its
+# ``cached_only`` is true they raise FitNotCached.
 # ``windows`` holds the windows a probe prepared, for the render after it and for re-plots.
 # Thread-local so a background export never probes a render.
 _probe = threading.local()
@@ -723,7 +724,7 @@ def _cached_fit(fit, *args) -> FittedComponentModel | None:
         raise FitNotCached
     keys = getattr(_probe, "keys", None)
     if keys is not None:
-        keys.append(key)
+        keys[key] = getattr(_local_fit_context, "entry", None)
         raise FitMissing
     return fit(*args)
 
@@ -920,7 +921,7 @@ def _fit_joint_component_model(
                 params,
                 channel_scale=channel_scale,
             )
-            if fitted is None or not _is_usable_fit(fitted, params, min_sigma):
+            if fitted is None or not _is_usable_fit(fitted, params):
                 continue
             fitted = FittedComponentModel(
                 baseline=fitted.baseline,
@@ -939,7 +940,7 @@ def _fit_joint_component_model(
                 best_at_count = fitted
             # Only escalate to a more flexible shape if the current fit still
             # leaves structured residuals; clean peaks stop at the simplest model.
-            if not _has_structured_residuals(fitted, y):
+            if shape_model == params.shape_models[-1] or not _has_structured_residuals(fitted, y):
                 break
 
         if best_at_count is None:
@@ -1095,6 +1096,10 @@ def _fit_shape_candidate(
     norms = np.max(raw_shapes, axis=1)
     shape_matrix = _normalize_rows(raw_shapes, max_shapes=norms)
     intercept, weights = solve_linear(shape_matrix, enforce_nonneg=True)
+    # Two centres closer than one sigma are not two peaks. Checked after the solve, because
+    # a solve that raises ends the whole window's fit.
+    if component_count > 1 and np.min(np.diff(centers)) < min_sigma:
+        return None
     baseline = np.repeat(intercept[:, None], points, axis=1)
     components = weights.T[:, :, None] * shape_matrix[:, None, :]
     scaled_residual = (baseline + np.sum(components, axis=0) - y) / channel_scale[:, None]
@@ -1234,15 +1239,9 @@ def _has_structured_residuals(fitted: FittedComponentModel, y: np.ndarray) -> bo
 
 
 def _is_usable_fit(
-    fitted: FittedComponentModel,
-    params: ChromatographicPeakDeconvolutionParameters,
-    min_sigma: float,
+    fitted: FittedComponentModel, params: ChromatographicPeakDeconvolutionParameters
 ) -> bool:
     if fitted.components.size == 0 or not np.isfinite(fitted.bic):
-        return False
-
-    centers = np.sort(fitted.centers)
-    if centers.size > 1 and np.min(np.diff(centers)) < min_sigma:
         return False
 
     component_by_channel = np.sum(fitted.components, axis=2)

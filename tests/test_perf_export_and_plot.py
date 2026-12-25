@@ -334,10 +334,10 @@ def test_streamed_displays_survive_a_lost_worker_and_cancel_what_a_failed_plot_q
         def __init__(self, run):
             self.run = run
 
-        def submit(self, fn, keys):
+        def submit(self, fn, fits):
             future = Future()
             submitted.append(future)
-            self.run(future, fn, keys)
+            self.run(future, fn, fits)
             return future
 
     def stream(run):
@@ -350,9 +350,9 @@ def test_streamed_displays_survive_a_lost_worker_and_cancel_what_a_failed_plot_q
         return _displays(samples)
 
     monkeypatch.setattr(fit_prefetch, "reset_pool", resets.append)
-    healthy = list(stream(lambda future, fn, keys: future.set_result(fn(keys))))
+    healthy = list(stream(lambda future, fn, fits: future.set_result(fn(fits))))
     assert submitted and not resets
-    lost = list(stream(lambda future, fn, keys: future.set_exception(BrokenProcessPool())))
+    lost = list(stream(lambda future, fn, fits: future.set_exception(BrokenProcessPool())))
     assert len(resets) == 1
     assert [d.intensity.tobytes() for d in lost] == [d.intensity.tobytes() for d in healthy]
     assert [d.baseline_intensity().tobytes() for d in lost] == [
@@ -361,7 +361,7 @@ def test_streamed_displays_survive_a_lost_worker_and_cancel_what_a_failed_plot_q
 
     monkeypatch.setattr(fit_prefetch, "FITS_PER_TASK", 1)
     abandoned = stream(
-        lambda future, fn, keys: future.set_result(fn(keys)) if len(submitted) <= 3 else None
+        lambda future, fn, fits: future.set_result(fn(fits)) if len(submitted) <= 3 else None
     )
     next(abandoned)
     abandoned.close()

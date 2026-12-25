@@ -445,9 +445,10 @@ mod tests {
 
     #[test]
     fn thin_svd_of_a_stacked_diagonal_matches_the_full_matrix_bit_for_bit() {
-        let (rows, n) = (7, 3);
-        let a: Vec<f64> = (0..rows * n).map(|i| ((i * i + 3) as f64 * 0.7).sin()).collect();
-        let diag = [0.3, 0.0, 1.7];
+        let (rows, n) = (7, 6);
+        let mut a: Vec<f64> = (0..rows * n).map(|i| ((i * i + 3) as f64 * 0.7).sin()).collect();
+        a[2 * rows..3 * rows].fill(0.0);
+        let diag = [0.3, 0.0, 0.0, -0.0, 1.7, 0.9];
         let mut full = Vec::new();
         for j in 0..n {
             full.extend_from_slice(&a[j * rows..(j + 1) * rows]);

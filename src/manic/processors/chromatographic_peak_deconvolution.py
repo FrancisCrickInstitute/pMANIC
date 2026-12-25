@@ -696,8 +696,8 @@ _local_prefetched = threading.local()
 # ``windows`` holds the windows a probe prepared, for the render after it and for re-plots.
 # Thread-local so a background export never probes a render.
 _probe = threading.local()
-# Thread-local hand-off of candidate seeds and smoothed trace from
-# _deconvolve_matrix into a synchronous cache miss, avoiding recomputing them.
+# Thread-local hand-off of candidate seeds and smoothed trace from _deconvolve_matrix
+# into a cache miss, here or on the worker a probe sends the fit to.
 _local_fit_context = threading.local()
 
 

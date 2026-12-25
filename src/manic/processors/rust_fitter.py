@@ -165,6 +165,7 @@ def fit_shape_candidate_rust(
     out_x = np.empty(expected_n, dtype=np.float64)
     out_status = ctypes.c_int(-1)
 
+    # Plain addresses hold no reference: every array passed here must stay a named local.
     ok = lib.manic_fit_shape_candidate(
         x_arr.ctypes.data,
         points,

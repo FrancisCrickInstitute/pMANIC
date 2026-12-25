@@ -1,7 +1,7 @@
 # In src/manic/utils/workers.py
 import threading
 
-from PySide6.QtCore import QObject, Signal, Slot
+from PySide6.QtCore import QObject, QThread, Signal, Slot
 
 from manic.constants import DEFAULT_MASS_TOLERANCE
 from manic.io.eic_importer import (
@@ -40,6 +40,18 @@ class UpdateCheckWorker(QObject):
             pass  # The app quit while the check ran; nobody is left to tell.
 
 
+def _stop_on_quit(report):
+    """Wrap a progress callback so that the job fails once its thread is asked to stop."""
+
+    def progress(current, total):
+        # shortcut: a file being read is read to its end, read in parts if one ever holds up a quit
+        if QThread.currentThread().isInterruptionRequested():
+            raise RuntimeError("Stopped because MANIC is closing.")
+        report(current, total)
+
+    return progress
+
+
 class CdfImportWorker(QObject):
     progress = Signal(int, int)  # current, total
     finished = Signal(int)  # rows inserted
@@ -56,7 +68,7 @@ class CdfImportWorker(QObject):
             count = import_eics(
                 self._directory,
                 mass_tol=self._mass_tolerance,
-                progress_cb=self.progress.emit,  # <- hand in the signal
+                progress_cb=_stop_on_quit(self.progress.emit),
             )
             self.finished.emit(count)
         except Exception as exc:
@@ -93,7 +105,7 @@ class EicRegenerationWorker(QObject):
                 tr_window=self._tr_window,
                 sample_names=self._sample_names,
                 mass_tol=self._mass_tol,
-                progress_cb=self.progress.emit,
+                progress_cb=_stop_on_quit(self.progress.emit),
                 retention_time=self._retention_time,
                 pending_regeneration=self.pending_regeneration,
             )
@@ -119,7 +131,7 @@ class MassToleranceReloadWorker(QObject):
             count, failed_samples = regenerate_all_eics_with_mass_tolerance(
                 mass_tol=self._mass_tol,
                 rt_window=self._rt_window,
-                progress_cb=self.progress.emit,
+                progress_cb=_stop_on_quit(self.progress.emit),
                 sample_names=self._sample_names,
             )
             self.finished.emit(count, failed_samples)

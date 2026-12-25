@@ -143,6 +143,7 @@ def _wait_for_thread(owner: object, thread_attr: str) -> None:
         return
     try:
         if thread.isRunning():
+            thread.requestInterruption()
             thread.quit()
             thread.wait()
     except RuntimeError:
@@ -1211,8 +1212,7 @@ class MainWindow(QMainWindow):
                 )
             else:
                 quit_text = (
-                    "An import or reload is still running. Quitting now waits "
-                    "for it to finish before closing."
+                    "An import or reload is still running. Quitting now stops it."
                 )
             if not self._confirm("Quit MANIC?", quit_text, "", "Quit"):
                 event.ignore()

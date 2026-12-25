@@ -1195,6 +1195,7 @@ class MainWindow(QMainWindow):
         # Already confirmed the session wipe; close must not ask again.
         self._skip_close_guard = True
         self.close()
+        self.deleteLater()
         logger.info(f"New analysis session started in {mode.display_name} mode")
 
     def closeEvent(self, event):
@@ -1344,7 +1345,9 @@ class MainWindow(QMainWindow):
         dialog = AddCompoundDialog(
             self, self.analysis_mode, taken_names=taken_compound_names()
         )
-        if dialog.exec() != QDialog.Accepted:
+        accepted = dialog.exec() == QDialog.Accepted
+        dialog.deleteLater()
+        if not accepted:
             return
         record = dialog.record
         if record is None:
@@ -2918,6 +2921,7 @@ class MainWindow(QMainWindow):
         report = build_mm_file_report(rows, DataProvider().resolve_mm_samples)
         if self._post_load_checklist is not None:
             self._post_load_checklist.close()
+            self._post_load_checklist.deleteLater()
         dialog = PostLoadChecklistDialog(
             compound_names,
             self.toolbar.get_internal_standard(),

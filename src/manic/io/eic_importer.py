@@ -9,11 +9,11 @@ from typing import Callable, Collection, Optional
 import numpy as np
 
 from manic.constants import DEFAULT_MASS_TOLERANCE, minimum_extract_rt_window
-from manic.io.cdf_reader import read_cdf_file
+from manic.io.cdf_reader import CdfFileData, read_cdf_file
 from manic.io.compound_reader import Compound, read_compound
 from manic.models.database import get_connection
 from manic.models.session_activity import PendingRegeneration, SessionActivityService
-from manic.processors.eic_calculator import EIC, EmptyRtWindowError, extract_eic
+from manic.processors.eic_calculator import EmptyRtWindowError, extract_eic
 from manic.io.tic_reader import store_tic_data
 from manic.io.ms_reader import store_ms_data_batch
 
@@ -32,6 +32,22 @@ class CompoundExtractionTarget:
     label_atoms: int
     target_mzs: tuple[float, ...]
     required_rt_window: float
+
+
+@dataclass(frozen=True, slots=True)
+class _Regeneration:
+    """One compound's checked request, and the compressed traces extracted so far."""
+
+    compound: Compound
+    target_mzs: tuple[float, ...]
+    retention_times: dict[str, float]
+    tr_windows: dict[str, float]
+    sample_files: dict[str, Path]
+    traces: dict[str, tuple[bytes, bytes]]
+
+    def rt_range(self, sample_name: str) -> tuple[float, float]:
+        rt, window = self.retention_times[sample_name], self.tr_windows[sample_name]
+        return rt - window, rt + window
 
 
 def _extract_rt_window_covering_offsets(
@@ -561,52 +577,15 @@ def samples_needing_reextraction(
     ]
 
 
-def regenerate_compound_eics(
+def _plan_regeneration(
     compound_name: str,
     tr_window: float | Mapping[str, float],
     sample_names: list,
-    mass_tol: float = DEFAULT_MASS_TOLERANCE,
-    progress_cb: Optional[Callable[[int, int], None]] = None,
     retention_time: float | Mapping[str, float] | None = None,
     pending_regeneration: PendingRegeneration | None = None,
-) -> int:
-    """
-    Regenerate EIC data for a specific compound across given samples with new tR window.
-
-    Extracts every requested sample into memory first. Replaces raw EICs and
-    writes replacements for any existing corrections in one transaction after
-    every extraction succeeds. A sample that already had a correction and
-    cannot get one back aborts before any write. Pending session values join
-    that transaction when provided.
-
-    Parameters
-    ----------
-    compound_name : str
-        Name of the compound to regenerate
-    tr_window : float | Mapping[str, float]
-        New half-window around retention time (min), one or per sample
-    sample_names : list
-        List of sample names to regenerate
-    mass_tol : float
-        Mass tolerance offset for MANIC's asymmetric matching method (Da)
-    progress_cb : Callable[[done, total], None] | None
-        Optional callback for GUI progress bars
-    retention_time : float | Mapping[str, float] | None
-        One retention time, per-sample retention times, or the compound default.
-    pending_regeneration : PendingRegeneration | None
-        Session values to commit with the regenerated EICs.
-
-    Returns
-    -------
-    int
-        Number of EIC rows regenerated, equal to the request size on success
-    """
-    start = time.time()
-
+) -> _Regeneration:
     try:
         compound_data = read_compound(compound_name)
-        mz = compound_data.mass0
-        label_atoms = compound_data.label_atoms
         target_mzs = tuple(
             channel.mz for channel in compound_data.analysis_channels
         )
@@ -693,53 +672,63 @@ def regenerate_compound_eics(
     if not sample_files:
         raise RuntimeError("No valid samples found for regeneration")
 
-    extracted_eics: dict[str, EIC] = {}
-    total_work = len(sample_files)
-    done = 0
+    return _Regeneration(
+        compound_data, target_mzs, retention_times, tr_windows, sample_files, {}
+    )
 
-    for sample_name, cdf_path in sample_files.items():
-        sample_rt = retention_times[sample_name]
-        tr_window = tr_windows[sample_name]
-        if not cdf_path.exists():
-            raise ValueError(
-                f"Cannot apply retention time {sample_rt:.3f} min: "
-                f"CDF file not found for sample '{sample_name}'. "
-                f"No changes were applied."
-            )
 
-        try:
-            cdf = read_cdf_file(
-                cdf_path, (sample_rt - tr_window, sample_rt + tr_window)
-            )
-            extracted_eics[sample_name] = extract_eic(
-                compound_name,
-                sample_rt,
-                mz,
-                cdf,
-                mass_tol,
-                tr_window,
-                label_atoms,
-                target_mzs,
-            )
-        except EmptyRtWindowError as e:
-            raise ValueError(
-                f"Cannot apply retention time {sample_rt:.3f} min: "
-                f"no scans inside the ±{tr_window:.3f} min window "
-                f"for sample '{sample_name}'. No changes were applied."
-            ) from e
-        except Exception as e:
-            raise RuntimeError(
-                f"Could not regenerate sample '{sample_name}'. "
-                f"No changes were applied. {e}"
-            ) from e
-
-        done += 1
-        if progress_cb:
-            progress_cb(done, total_work)
+def _extract_sample(
+    plan: _Regeneration,
+    sample_name: str,
+    mass_tol: float,
+    cdf: CdfFileData | None = None,
+) -> None:
+    """Add one sample's trace to the plan, reading only its window when no ``cdf`` is given."""
+    sample_rt = plan.retention_times[sample_name]
+    tr_window = plan.tr_windows[sample_name]
+    cdf_path = plan.sample_files[sample_name]
+    if cdf is None and not cdf_path.exists():
+        raise ValueError(
+            f"Cannot apply retention time {sample_rt:.3f} min: "
+            f"CDF file not found for sample '{sample_name}'. "
+            f"No changes were applied."
+        )
 
     try:
+        if cdf is None:
+            cdf = read_cdf_file(cdf_path, plan.rt_range(sample_name))
+        eic = extract_eic(
+            plan.compound.compound_name,
+            sample_rt,
+            plan.compound.mass0,
+            cdf,
+            mass_tol,
+            tr_window,
+            plan.compound.label_atoms,
+            plan.target_mzs,
+        )
+        plan.traces[sample_name] = _compress(eic.time), _compress(eic.intensity)
+    except EmptyRtWindowError as e:
+        raise ValueError(
+            f"Cannot apply retention time {sample_rt:.3f} min: "
+            f"no scans inside the ±{tr_window:.3f} min window "
+            f"for sample '{sample_name}'. No changes were applied."
+        ) from e
+    except Exception as e:
+        raise RuntimeError(
+            f"Could not regenerate sample '{sample_name}'. "
+            f"No changes were applied. {e}"
+        ) from e
+
+
+def _commit_regeneration(
+    plan: _Regeneration, pending_regeneration: PendingRegeneration | None = None
+) -> None:
+    """Replace the compound's EICs in one transaction."""
+    compound_name = plan.compound.compound_name
+    try:
         with get_connection() as conn:
-            for sample_name, eic in extracted_eics.items():
+            for sample_name, trace in plan.traces.items():
                 conn.execute(
                     "DELETE FROM eic WHERE compound_name = ? AND sample_name = ?",
                     (compound_name, sample_name),
@@ -756,10 +745,9 @@ def regenerate_compound_eics(
                     (
                         sample_name,
                         compound_name,
-                        _compress(eic.time),
-                        _compress(eic.intensity),
-                        tr_windows[sample_name],
-                        retention_times[sample_name],
+                        *trace,
+                        plan.tr_windows[sample_name],
+                        plan.retention_times[sample_name],
                     ),
                 )
             if pending_regeneration is not None:
@@ -777,12 +765,64 @@ def regenerate_compound_eics(
             f"No changes were applied. {e}"
         ) from e
 
+
+def regenerate_compound_eics(
+    compound_name: str,
+    tr_window: float | Mapping[str, float],
+    sample_names: list,
+    mass_tol: float = DEFAULT_MASS_TOLERANCE,
+    progress_cb: Optional[Callable[[int, int], None]] = None,
+    retention_time: float | Mapping[str, float] | None = None,
+    pending_regeneration: PendingRegeneration | None = None,
+) -> int:
+    """
+    Regenerate EIC data for a specific compound across given samples with new tR window.
+
+    Extracts every requested sample into memory first. Replaces raw EICs and
+    writes replacements for any existing corrections in one transaction after
+    every extraction succeeds. A sample that already had a correction and
+    cannot get one back aborts before any write. Pending session values join
+    that transaction when provided.
+
+    Parameters
+    ----------
+    compound_name : str
+        Name of the compound to regenerate
+    tr_window : float | Mapping[str, float]
+        New half-window around retention time (min), one or per sample
+    sample_names : list
+        List of sample names to regenerate
+    mass_tol : float
+        Mass tolerance offset for MANIC's asymmetric matching method (Da)
+    progress_cb : Callable[[done, total], None] | None
+        Optional callback for GUI progress bars
+    retention_time : float | Mapping[str, float] | None
+        One retention time, per-sample retention times, or the compound default.
+    pending_regeneration : PendingRegeneration | None
+        Session values to commit with the regenerated EICs.
+
+    Returns
+    -------
+    int
+        Number of EIC rows regenerated, equal to the request size on success
+    """
+    start = time.time()
+
+    plan = _plan_regeneration(
+        compound_name, tr_window, sample_names, retention_time, pending_regeneration
+    )
+    for done, sample_name in enumerate(plan.sample_files, 1):
+        _extract_sample(plan, sample_name, mass_tol)
+        if progress_cb:
+            progress_cb(done, len(plan.sample_files))
+    _commit_regeneration(plan, pending_regeneration)
+
     elapsed = time.time() - start
     logger.info(
-        f"Regenerated {len(extracted_eics)} EICs for '{compound_name}' in {elapsed:.1f} s"
+        f"Regenerated {len(plan.traces)} EICs for '{compound_name}' in {elapsed:.1f} s"
     )
 
-    return len(extracted_eics)
+    return len(plan.traces)
 
 
 def reextract_session_eics(mass_tol: float = DEFAULT_MASS_TOLERANCE) -> list[str]:
@@ -820,20 +860,52 @@ def reextract_session_eics(mass_tol: float = DEFAULT_MASS_TOLERANCE) -> list[str
         retention_times.setdefault(compound, {})[row["sample_name"]] = rt
         windows.setdefault(compound, {})[row["sample_name"]] = row["rt_window"] or 0.0
 
-    failed = []
+    # Text, not the exception: its traceback would keep the file's arrays alive.
+    failed: dict[str, str] = {}
+    plans: dict[str, _Regeneration] = {}
+    by_sample: dict[str, list[str]] = {}
     for compound, sample_rts in retention_times.items():
         try:
-            regenerate_compound_eics(
-                compound,
-                windows[compound],
-                list(sample_rts),
-                mass_tol=mass_tol,
-                retention_time=sample_rts,
+            plans[compound] = _plan_regeneration(
+                compound, windows[compound], list(sample_rts), sample_rts
             )
         except Exception as error:
-            logger.error(f"Session re-extraction failed for '{compound}': {error}")
-            failed.append(f"{compound}: {error}")
-    return failed
+            failed[compound] = f"{compound}: {error}"
+            continue
+        for sample_name in sample_rts:
+            by_sample.setdefault(sample_name, []).append(compound)
+
+    for sample_name, names in by_sample.items():
+        names = [name for name in names if name not in failed]
+        if not names:
+            continue
+        cdf = None  # frees the previous file before the next one is read
+        ranges = [plans[name].rt_range(sample_name) for name in names]
+        try:
+            cdf = read_cdf_file(
+                plans[names[0]].sample_files[sample_name],
+                (min(low for low, _ in ranges), max(high for _, high in ranges)),
+            )
+        except Exception as error:
+            # Each compound now reads its own window, so only those that cannot fail.
+            logger.warning(f"Shared read failed for '{sample_name}': {error}")
+        for name in names:
+            try:
+                _extract_sample(plans[name], sample_name, mass_tol, cdf)
+            except Exception as error:
+                failed[name] = f"{name}: {error}"
+                del plans[name]
+
+    for compound, plan in plans.items():
+        try:
+            _commit_regeneration(plan)
+        except Exception as error:
+            failed[compound] = f"{compound}: {error}"
+
+    messages = [failed[name] for name in retention_times if name in failed]
+    for message in messages:
+        logger.error(f"Session re-extraction failed for {message}")
+    return messages
 
 
 def regenerate_all_eics_with_mass_tolerance(

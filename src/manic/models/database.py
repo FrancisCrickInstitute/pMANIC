@@ -72,7 +72,8 @@ def init_db() -> None:
             _run_migrations(conn)
             # Apply base schema
             with SCHEMA_SQL_PATH.open("r", encoding="utf-8") as fh:
-                conn.executescript(fh.read())
+                # One commit for the script; without BEGIN every statement syncs the disk.
+                conn.executescript("BEGIN;\n" + fh.read())
 
     logger.info("database ready at %s", DB_FILE)
 

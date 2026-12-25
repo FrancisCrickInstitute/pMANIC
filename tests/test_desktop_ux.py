@@ -1,8 +1,10 @@
 import os
+import threading
 import time
 
 from PySide6.QtCore import QObject, QSettings, Qt, QThread, Signal
 from PySide6.QtGui import QCloseEvent, QKeySequence
+from PySide6.QtWidgets import QPushButton
 
 from manic.utils.recent_files import RecentFiles
 from manic.validation.peak_verdict import PeakVerdict
@@ -92,6 +94,50 @@ def test_recent_files_paths_from_single_str(qapp, tmp_path):
     settings.setValue("recent/compound_lists", one_abs)
     recent = RecentFiles("compound_lists", settings=settings)
     assert recent.paths() == [one_abs]
+
+
+def test_recent_files_are_checked_off_the_gui_thread_and_stay_current(
+    qapp, empty_db, monkeypatch, tmp_path
+):
+    kept, gone = str(tmp_path / "kept.csv"), str(tmp_path / "gone.csv")
+    open(kept, "w").close()
+    QSettings().setValue("recent/compound_lists", [gone, kept])
+    checks = []
+    real_exists = os.path.exists
+
+    def exists(path):
+        if path in (kept, gone):
+            checks.append(threading.current_thread() is threading.main_thread())
+        return real_exists(path)
+
+    monkeypatch.setattr(os.path, "exists", exists)
+    window = _make_window(monkeypatch)
+
+    def offered():
+        rows = window.start_panel.findChildren(QPushButton, "recentName")
+        return [row.toolTip() for row in rows if not row.parentWidget().isHidden()]
+
+    try:
+        deadline = time.monotonic() + 5
+        while window._recent_missing is not None and time.monotonic() < deadline:
+            qapp.processEvents()
+        assert checks == [False, False]
+        assert offered() == [kept]
+        assert [a.text() for a in window.open_recent_menu.actions() if a.text()] == [
+            "kept.csv",
+            "Clear Recent",
+        ]
+
+        window.cdf_data_loaded = True
+        window._refresh_shell()
+        assert len(checks) == 2, "a plot must not check files for the hidden start panel"
+
+        os.rename(kept, gone)
+        window.cdf_data_loaded = False
+        window._refresh_shell()
+        assert offered() == [gone]
+    finally:
+        window.close()
 
 
 def test_export_worker_cancel_crosses_threads_and_quit_unblocks_wait(

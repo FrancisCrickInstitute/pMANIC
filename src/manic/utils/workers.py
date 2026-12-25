@@ -1,4 +1,5 @@
 # In src/manic/utils/workers.py
+import os
 import threading
 
 from PySide6.QtCore import QObject, Signal, Slot
@@ -38,6 +39,25 @@ class UpdateCheckWorker(QObject):
             )
         except RuntimeError:
             pass  # The app quit while the check ran; nobody is left to tell.
+
+
+class RecentFilesCheckWorker(QObject):
+    result = Signal(list)  # paths no longer on disk
+
+    def __init__(self, paths: list[str]):
+        super().__init__()
+        self._paths = paths
+
+    def start(self):
+        # Daemon, as above: a path on a dead share can block for minutes.
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self):
+        missing = [path for path in self._paths if not os.path.exists(path)]
+        try:
+            self.result.emit(missing)
+        except RuntimeError:
+            pass  # The app quit while the check ran.
 
 
 class CdfImportWorker(QObject):

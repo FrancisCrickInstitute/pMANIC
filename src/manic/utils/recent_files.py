@@ -21,8 +21,11 @@ class RecentFiles:
         current.insert(0, normalized)
         self._write(current[: self._limit])
 
-    def paths(self) -> list[str]:
-        return [path for path in self._stored() if os.path.exists(path)]
+    def paths(self, missing: list[str] | None = None) -> list[str]:
+        """Stored paths still on disk; a known `missing` list saves checking each one."""
+        if missing is None:
+            return [path for path in self._stored() if os.path.exists(path)]
+        return [path for path in self._stored() if path not in missing]
 
     def clear(self) -> None:
         self._settings.remove(self._key)

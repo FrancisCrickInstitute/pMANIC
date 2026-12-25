@@ -115,6 +115,7 @@ from manic.utils.workers import (
     EicRegenerationWorker,
     ExportWorker,
     MassToleranceReloadWorker,
+    RecentFilesCheckWorker,
     UpdateCheckWorker,
 )
 from manic.utils.timer import measure_time
@@ -210,6 +211,8 @@ class MainWindow(QMainWindow):
         self._skip_close_guard = False
         self._recent_compounds = RecentFiles("compound_lists")
         self._recent_cdf = RecentFiles("cdf_folders")
+        # Until the start-up check answers, every stored path counts as present; then None.
+        self._recent_missing: list[str] | None = []
 
         # Cached DataProvider for validation (reused to avoid repeated bulk loads)
         self._validation_provider = None
@@ -232,7 +235,18 @@ class MainWindow(QMainWindow):
         self.toolbar.samples_deleted.connect(self.on_samples_deleted)
         self.toolbar.samples_restored.connect(self.on_samples_restored)
 
+        self._recent_check = RecentFilesCheckWorker(
+            self._recent_compounds.paths([]) + self._recent_cdf.paths([])
+        )
+        self._recent_check.result.connect(self._on_recent_files_checked)
+        self._recent_check.start()
         self._check_for_updates()
+
+    def _on_recent_files_checked(self, missing: list[str]) -> None:
+        self._recent_missing = missing
+        self._rebuild_open_recent_menu()
+        self._refresh_start_panel()
+        self._recent_missing = None
 
     def _check_for_updates(self):
         """Start the background update checker unless one is already running."""
@@ -816,18 +830,21 @@ class MainWindow(QMainWindow):
             and not self.toolbar.get_selected_samples()
         )
 
-    def _refresh_shell(self) -> None:
-        """Workspace page and start panel from the loaded-data state."""
-        if not hasattr(self, "start_panel"):
-            return
+    def _refresh_start_panel(self) -> None:
+        recent = self._recent_cdf if self.compound_data_loaded else self._recent_compounds
         self.start_panel.refresh(
             self.compound_data_loaded,
             self.load_compound_action.isEnabled(),
             self.load_cdf_action.isEnabled(),
-            self._recent_compounds.paths(),
-            self._recent_cdf.paths(),
+            recent.paths(self._recent_missing),
         )
+
+    def _refresh_shell(self) -> None:
+        """Workspace page and start panel from the loaded-data state."""
+        if not hasattr(self, "start_panel"):
+            return
         if not self.cdf_data_loaded:
+            self._refresh_start_panel()
             page = self.start_panel
         elif self._no_samples_shown():
             page = self.no_samples_panel
@@ -1238,8 +1255,8 @@ class MainWindow(QMainWindow):
 
     def _rebuild_open_recent_menu(self) -> None:
         self.open_recent_menu.clear()
-        compounds = self._recent_compounds.paths()
-        folders = self._recent_cdf.paths()
+        compounds = self._recent_compounds.paths(self._recent_missing)
+        folders = self._recent_cdf.paths(self._recent_missing)
         for path in compounds:
             action = QAction(Path(path).name, self)
             action.setToolTip(str(Path(path).parent))

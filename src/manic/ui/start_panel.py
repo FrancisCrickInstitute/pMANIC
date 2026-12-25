@@ -86,7 +86,7 @@ class StartPanel(QWidget):
         zone.addStretch(3)
         zone.addWidget(self._footer(), 0, Qt.AlignmentFlag.AlignHCenter)
         self._compounds_next = True
-        self.refresh(False, True, False, [], [])
+        self.refresh(False, True, False, [])
 
     def _footer(self) -> QWidget:
         footer = QWidget()
@@ -147,20 +147,19 @@ class StartPanel(QWidget):
         compounds_loaded: bool,
         can_load_compounds: bool,
         can_load_raw: bool,
-        recent_compound_lists: list[str],
-        recent_raw_folders: list[str],
+        paths: list[str],
     ) -> None:
         # The sidebar already says what is loaded and how many compounds; only the next step lives here.
         self._compounds_next = not compounds_loaded
         if self._compounds_next:
             self.prompt.setText("Drop a compound list here")
             self.primary_button.setText("Load compound list…")
-            enabled, paths = can_load_compounds, recent_compound_lists
+            enabled = can_load_compounds
             signal = self.recent_compound_list_requested
         else:
             self.prompt.setText("Drop the folder of CDF files here")
             self.primary_button.setText("Load raw data folder…")
-            enabled, paths = can_load_raw, recent_raw_folders
+            enabled = can_load_raw
             signal = self.recent_raw_data_requested
         self.primary_button.setEnabled(enabled)
 

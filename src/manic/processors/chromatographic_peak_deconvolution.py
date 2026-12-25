@@ -503,9 +503,11 @@ def _deconvolve_matrix(
     prepared = windows.get(window_key)
     if prepared is None:
         prepared = _prepare_window(window_matrix, summed_window, params, min_smoothness)
-        if len(windows) >= 8192:  # As many as the fit caches keep.
-            windows.clear()
-        windows[window_key] = prepared
+        # Every plot is probed first; an export would store windows it never reads again.
+        if getattr(_probe, "keys", None) is not None:
+            if len(windows) >= 8192:  # As many as the fit caches keep.
+                windows.clear()
+            windows[window_key] = prepared
     if not prepared:
         fitted = None
     else:
@@ -690,7 +692,7 @@ _prefetched_lock = threading.Lock()
 _local_prefetched = threading.local()
 # While this thread's ``keys`` is a list, cache misses record their key there
 # and raise FitMissing. While its ``cached_only`` is true they raise FitNotCached.
-# ``windows`` holds the windows prepared so far, for the render after a probe and for re-plots.
+# ``windows`` holds the windows a probe prepared, for the render after it and for re-plots.
 # Thread-local so a background export never probes a render.
 _probe = threading.local()
 # Thread-local hand-off of candidate seeds and smoothed trace from

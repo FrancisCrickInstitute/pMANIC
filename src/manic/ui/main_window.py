@@ -1995,15 +1995,19 @@ class MainWindow(QMainWindow):
         if self._validation_provider is not None:
             self._validation_provider.invalidate_cache()
 
-        compound = self.graph_view.get_current_compound()
-        samples = self.graph_view.get_current_samples()
         self.graph_view.set_internal_standard(internal_standard)
-        if compound and samples:
-            self.graph_view.apply_peak_verdicts(self._peak_verdicts(compound, samples))
+        self._refresh_peak_verdicts()
 
         self._update_menu_states()
         if self.settings_window is not None:
             self.settings_window.refresh()
+
+    def _refresh_peak_verdicts(self) -> None:
+        """Re-judge the peaks on screen; for changes that move no trace, area or identity."""
+        compound = self.graph_view.get_current_compound()
+        samples = self.graph_view.get_current_samples()
+        if compound and samples:
+            self.graph_view.apply_peak_verdicts(self._peak_verdicts(compound, samples))
 
     def on_plot_selection_changed(self, selected_samples):
         """Handle when plots are selected/deselected"""
@@ -3077,7 +3081,7 @@ class MainWindow(QMainWindow):
             f"Minimum peak area ratio changed from {self.min_peak_height_ratio:.3f} to {new_value:.3f}"
         )
         self.min_peak_height_ratio = new_value
-        self._replot_current_selection()
+        self._refresh_peak_verdicts()
 
     def apply_use_legacy_integration(self, enabled: bool) -> None:
         self.use_legacy_integration = enabled
@@ -3099,9 +3103,7 @@ class MainWindow(QMainWindow):
         if index == self.internal_standard_reference_isotope:
             return
         self.internal_standard_reference_isotope = index
-        if self._validation_provider is not None:
-            self._validation_provider.invalidate_cache()
-        self._replot_current_selection()
+        self._refresh_peak_verdicts()
 
     def apply_deconvolution(
         self,

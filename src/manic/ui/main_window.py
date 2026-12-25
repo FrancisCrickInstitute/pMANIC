@@ -84,7 +84,7 @@ from manic.processors.display_deconvolution import (
 )
 from manic.processors.eic_processing import get_eics_for_compound
 from manic.processors.integration import calculate_peak_areas
-from manic.models.database import clear_database, get_connection, reset_database
+from manic.models.database import get_connection, reset_database
 from manic.models.peak_review import get_peak_reviews, set_peak_review
 from manic.models.sample_fit_type import set_sample_fit_type
 from manic.validation.peak_verdict import PeakReview, PeakVerdict
@@ -3314,21 +3314,7 @@ class MainWindow(QMainWindow):
                 progress.setLabelText("Clearing database...")
                 QCoreApplication.processEvents()
 
-                def db_progress_callback(current, total, operation):
-                    # Map database progress to 40-90% of total progress
-                    db_progress_percent = int(40 + (current / total) * 50)
-                    progress.setValue(db_progress_percent)
-                    progress.setLabelText(operation)
-
-                    # Fewer UI updates keep the clear fast: only every 25% or on a new operation.
-                    if (
-                        current == 0
-                        or current == total
-                        or db_progress_percent % 25 == 0
-                    ):
-                        QCoreApplication.processEvents()
-
-                clear_database(progress_callback=db_progress_callback)
+                reset_database()
 
                 progress.setValue(90)
                 progress.setLabelText("Reconnecting signals...")

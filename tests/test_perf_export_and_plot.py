@@ -93,12 +93,10 @@ def test_cached_connection_discards_uncommitted_work_on_keyboard_interrupt():
 
 
 def test_cached_connection_resets_session_pragmas_after_error():
-    def failing_progress(step, _total, _msg):
-        if step == 1:
-            raise RuntimeError("abort mid-clear")
-
     with pytest.raises(RuntimeError, match="abort mid-clear"):
-        database.clear_database(progress_callback=failing_progress, fast_mode=True)
+        with database.get_connection() as conn:
+            conn.execute("PRAGMA foreign_keys = OFF")
+            raise RuntimeError("abort mid-clear")
 
     with database.get_connection() as conn:
         fk = conn.execute("PRAGMA foreign_keys").fetchone()[0]

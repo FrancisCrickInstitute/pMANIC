@@ -458,113 +458,25 @@ def get_deleted_samples() -> List[str]:
         return [row["sample_name"] for row in rows]
 
 
-def clear_database(progress_callback=None, fast_mode=True):
-    """
-    Clear all data from the database (keep schema) with optional progress tracking.
-    
-    Args:
-        progress_callback: Optional function(current, total, operation) to track progress
-        fast_mode: Use optimized clearing method (5-10x faster, default True)
-    """
-    if fast_mode:
-        return _clear_database_fast(progress_callback)
-    else:
-        return _clear_database_detailed(progress_callback)
-
-
-def _clear_database_fast(progress_callback=None):
-    """
-    OPTIMIZED: Fast database clearing using bulk operations and disabled constraints.
-    
-    Expected speedup: 5-10x faster than detailed mode
-    - Disables foreign key constraints temporarily  
-    - Uses single transaction for all operations
-    - Eliminates individual row counting
-    - Minimized progress callbacks
-    """
+def clear_database() -> None:
+    """Delete every row in place, for when the database file cannot be replaced."""
     start_time = time.time()
-    
+
     with get_connection() as conn:
-        if progress_callback:
-            progress_callback(0, 4, "Preparing fast database clear...")
-        
-        # OPTIMIZATION 1: Disable foreign key constraints for speed
-        # This eliminates constraint checking overhead during bulk deletions
+        # Constraint checks only slow a delete that empties every table.
         conn.execute("PRAGMA foreign_keys = OFF")
-        
-        if progress_callback:
-            progress_callback(1, 4, "Performing bulk data deletion...")
-        
-        # OPTIMIZATION 2: Single executescript with all deletions
-        # This is much faster than individual DELETE statements
-        clear_script = """
+        conn.executescript("""
         DELETE FROM session_activity;
         DELETE FROM peak_review;
         DELETE FROM sample_fit_type;
         DELETE FROM sample_note;
         DELETE FROM eic;
-        DELETE FROM tic_data;  
+        DELETE FROM tic_data;
         DELETE FROM ms_data;
         DELETE FROM samples;
         DELETE FROM compound_ions;
         DELETE FROM compounds;
-        """
-        
-        conn.executescript(clear_script)
-        
-        if progress_callback:
-            progress_callback(2, 4, "Re-enabling database constraints...")
-            
-        # OPTIMIZATION 3: Re-enable foreign keys
+        """)
         conn.execute("PRAGMA foreign_keys = ON")
 
-        if progress_callback:
-            progress_callback(4, 4, "Database clearing complete")
-    
-    elapsed_time = time.time() - start_time
-    logger.info(f"Database cleared successfully (fast mode: {elapsed_time:.2f}s)")
-
-
-def _clear_database_detailed(progress_callback=None):
-    """
-    DETAILED: Original database clearing with per-table progress and logging.
-    
-    Slower but provides detailed progress feedback and record counts.
-    Use when detailed logging is needed or for debugging.
-    """
-    # Define clearing operations in dependency order
-    clear_operations = [
-        ("session_activity", "Clearing session overrides..."),
-        ("peak_review", "Clearing peak reviews..."),
-        ("sample_fit_type", "Clearing per-sample fit types..."),
-        ("sample_note", "Clearing sample notes..."),
-        ("eic", "Clearing raw EIC data..."),
-        ("tic_data", "Clearing TIC chromatograms..."),
-        ("ms_data", "Clearing mass spectra..."),
-        ("samples", "Clearing sample records..."),
-        ("compound_ions", "Clearing diagnostic ion definitions..."),
-        ("compounds", "Clearing compound definitions...")
-    ]
-    
-    total_operations = len(clear_operations)
-    
-    with get_connection() as conn:
-        for i, (table, operation_desc) in enumerate(clear_operations):
-            if progress_callback:
-                progress_callback(i, total_operations, operation_desc)
-            
-            # Get count before deletion for logging
-            count_result = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()
-            record_count = count_result[0] if count_result else 0
-            
-            # Perform deletion
-            conn.execute(f"DELETE FROM {table}")
-            
-            if record_count > 0:
-                logger.info(f"Cleared {record_count} records from {table}")
-        
-        # Final progress update
-        if progress_callback:
-            progress_callback(total_operations, total_operations, "Database clearing complete")
-    
-    logger.info("Database cleared successfully (detailed mode)")
+    logger.info(f"Database cleared in place ({time.time() - start_time:.2f}s)")

@@ -104,6 +104,21 @@ def test_destructive_confirmations_default_to_cancel(qapp, monkeypatch, tmp_path
         window.close()
 
 
+def test_clear_session_empties_the_database_and_a_new_load_works(qapp, monkeypatch):
+    insert = "INSERT INTO compounds (compound_name, retention_time, mass0) VALUES (?, 1.0, 217.0)"
+    with database.get_connection() as conn:
+        conn.execute(insert, ("Alanine",))
+    window = _make_window(monkeypatch, AnalysisMode.LABELLED)
+    monkeypatch.setattr(QMessageBox, "exec", lambda _box: QMessageBox.Yes)
+    try:
+        window.clear_session()
+        with database.get_connection() as conn:
+            assert conn.execute("SELECT * FROM compounds").fetchall() == []
+            conn.execute(insert, ("Alanine",))
+    finally:
+        window.close()
+
+
 def test_sample_list_opened_from_the_menu_is_remembered_and_shown_checked(qapp, monkeypatch):
     window = _make_window(monkeypatch, AnalysisMode.LABELLED)
     assert not window.show_samples_action.isChecked()

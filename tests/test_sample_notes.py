@@ -179,11 +179,10 @@ def test_data_export_changelog_lists_notes(empty_db, tmp_path):
     assert "deleted compound note" not in changelog
 
 
-@pytest.mark.parametrize("fast_mode", [True, False])
-def test_clear_session_removes_notes(empty_db, fast_mode):
+def test_clear_database_removes_notes(empty_db):
     database.init_db()  # adds the TIC and spectrum tables the clear also empties
     set_sample_note("Zeta", "S1", "gone")
-    database.clear_database(fast_mode=fast_mode)
+    database.clear_database()
     assert get_sample_notes() == {}
 
 

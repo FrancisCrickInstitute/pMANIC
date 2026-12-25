@@ -81,6 +81,33 @@ def test_init_db_closes_its_connection_before_returning(tmp_path, monkeypatch):
         raise AssertionError("init_db() left its sqlite3 connection open")
 
 
+def test_failed_schema_script_leaves_nothing_behind_and_next_start_works(
+    tmp_path, monkeypatch
+):
+    import sqlite3
+
+    import pytest
+
+    db_path = tmp_path / "manic.db"
+    monkeypatch.setattr(database, "DB_FILE", db_path)
+    broken = tmp_path / "broken.sql"
+    broken.write_text(
+        database.SCHEMA_SQL_PATH.read_text(encoding="utf-8") + "\nCREATE TABLE broken (;",
+        encoding="utf-8",
+    )
+
+    with monkeypatch.context() as patch:
+        patch.setattr(database, "SCHEMA_SQL_PATH", broken)
+        with pytest.raises(sqlite3.OperationalError):
+            database.init_db()
+    with database.get_connection() as conn:
+        assert conn.execute("SELECT name FROM sqlite_master").fetchall() == []
+
+    database.reset_database()
+    with database.get_connection() as conn:
+        conn.execute("INSERT INTO samples (sample_name) VALUES ('S1')")
+
+
 def test_reset_database_removes_stale_sidecars(tmp_path, monkeypatch):
     db_path = tmp_path / "manic.db"
     wal_path = tmp_path / "manic.db-wal"
